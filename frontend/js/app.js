@@ -405,8 +405,14 @@ async function refreshGalleries() {
           : `/pages/galerie.html?id=${g.id}`;
         return `
         <a class="card gallery-link" href="${href}">
+          <div class="card-top">
+          <div>
           <h2>${esc(g.title)}</h2>
           <p class="muted">Par ${esc(g.author)} · ${g.photoCount} photo(s)</p>
+          </div>
+          ${g.thumbIds && g.thumbIds.length ? `<div class="card-thumbs">${
+            g.thumbIds.map(id => `<div class="card-thumb" style="background-image:url('/api/photos/${id}/thumb')"></div>`).join('')}</div>` : ''}
+          </div>
           <span class="badge">${esc(g.visibility)}</span>
           ${g.kind === 'concours' ? '<span class="badge">concours</span>' : ''}
         </a>`;
@@ -1106,10 +1112,15 @@ TAB_LOADERS.galleries = async (flash = null) => {
       <h2>Nouvelle galerie</h2>
       <form id="gal-form">
         <div class="field"><label for="gal-g-title">Titre</label><input id="gal-g-title" name="title" maxlength="120" required></div>
+        <fieldset class="field">
+          <legend>Propriétaire</legend>
+          <label class="check"><input type="radio" name="owner" value="club" checked> Galerie du club</label>
+          <label class="check"><input type="radio" name="owner" value="personnelle"> Galerie personnelle</label>
+        </fieldset>
         <div class="field"><label for="gal-g-visibility">Visibilité</label><select id="gal-g-visibility" name="visibility">${
           Object.entries(GALLERY_VISIBILITY_LABELS).map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('')}</select></div>
         <div class="field"><label for="gal-g-upload">Qui peut déposer des photos</label><select id="gal-g-upload" name="uploadAccess">${
-          Object.entries(GALLERY_UPLOAD_LABELS).map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('')}</select></div>
+          Object.entries(GALLERY_UPLOAD_LABELS).map(([v, l]) => `<option value="${v}"${v === 'membres' ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></div>
         <button type="submit">Créer la galerie</button>
         <span id="gal-form-msg" class="muted" role="status"></span>
       </form>
@@ -1268,6 +1279,10 @@ TAB_LOADERS.galleries = async (flash = null) => {
   // Création : refusée tant que le tableau a des modifications non enregistrées (le rechargement les effacerait)
   const newForm = panel.querySelector('#gal-form');
   if (newForm) {
+    // Galerie du club : les membres autorisés peuvent déposer. Galerie personnelle : propriétaire seul.
+    newForm.querySelectorAll('[name="owner"]').forEach(radio => radio.addEventListener('change', () => {
+      newForm.elements.uploadAccess.value = radio.value === 'personnelle' ? 'proprietaire' : 'membres';
+    }));
     newForm.addEventListener('submit', async e => {
       e.preventDefault();
       if (refresh()) return say(msg, 'Enregistre ou annule les modifications avant de créer une galerie.');
@@ -1278,6 +1293,7 @@ TAB_LOADERS.galleries = async (flash = null) => {
             title: newForm.elements.title.value,
             visibility: newForm.elements.visibility.value,
             uploadAccess: newForm.elements.uploadAccess.value,
+            club: newForm.querySelector('[name="owner"]:checked').value === 'club',
           },
         });
         TAB_LOADERS.galleries({ text: 'Galerie créée.', ok: true });

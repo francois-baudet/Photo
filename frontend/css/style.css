@@ -347,6 +347,13 @@ table.order-dirty .drag-handle { color: #d32f2f; }
 .modal-box ul { padding-left: 18px; }
 .modal-error { color: var(--accent); min-height: 1.2em; }
 
+/* Cartes des galeries : vignettes des premières photos */
+/* Vignettes à droite du titre, à 25 % de leur taille d'origine (40 px) */
+.card-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.card-top > div { min-width: 0; }
+.card-thumbs { display: flex; gap: 4px; flex: none; }
+.card-thumb { width: 40px; height: 40px; flex: none; background-color: var(--border); background-size: cover; background-position: center; border-radius: 2px; }
+
 /* Bannière d'accueil */
 .hero-inner { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
 .hero-inner h1 { margin: 0; }

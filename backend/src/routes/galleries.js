@@ -70,7 +70,11 @@ router.get('/', attachUser, async (req, res) => {
   const { rows } = await query(
     `SELECT g.id, g.title, g.visibility, g.kind, COALESCE(u.display_name, 'Club') AS author,
             c.id AS "contestId",
-            (SELECT COUNT(*)::int FROM photos p WHERE p.gallery_id = g.id) AS "photoCount"
+            (SELECT COUNT(*)::int FROM photos p WHERE p.gallery_id = g.id) AS "photoCount",
+            (SELECT COALESCE(array_agg(t.id ORDER BY t.created_at), '{}')
+               FROM (SELECT p.id, p.created_at FROM photos p
+                      WHERE p.gallery_id = g.id AND p.thumb_path IS NOT NULL
+                      ORDER BY p.created_at LIMIT 4) t) AS "thumbIds"
        FROM galleries g
        LEFT JOIN users u ON u.id = g.owner_id
        LEFT JOIN contests c ON c.gallery_id = g.id
@@ -85,7 +89,11 @@ router.get('/', attachUser, async (req, res) => {
 
 // POST /api/galleries  { title, visibility, uploadAccess? }
 router.post('/', requireAuth, requirePermission('gallery:create'), async (req, res) => {
-  const { title, visibility, uploadAccess = 'proprietaire' } = req.body || {};
+  // club : galerie du club (sans propriétaire membre), réservée aux gestionnaires de galeries
+  const { title, visibility, uploadAccess = 'proprietaire', club = false } = req.body || {};
+  if (club && !hasPermission(req.user, 'gallery:manage')) {
+    return res.status(403).json({ error: 'acces_refuse' });
+  }
   if (typeof title !== 'string' || !title.trim() || title.trim().length > 120) {
     return res.status(400).json({ error: 'titre_invalide' });
   }
@@ -100,7 +108,7 @@ router.post('/', requireAuth, requirePermission('gallery:create'), async (req, r
     `INSERT INTO galleries (title, owner_id, visibility, upload_access, sort_order)
      VALUES ($1, $2, $3, $4, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM galleries))
      RETURNING id, title, visibility, upload_access AS "uploadAccess"`,
-    [title.trim(), req.user.id, visibility, uploadAccess]
+    [title.trim(), club ? null : req.user.id, visibility, uploadAccess]
   );
   res.status(201).json({ gallery: rows[0] });
 });
