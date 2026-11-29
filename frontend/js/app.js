@@ -81,7 +81,7 @@ const ERRORS = {
   notes_non_visibles: 'Les notes ne sont pas encore visibles.',
   role_utilise: 'Ce rôle est encore attribué à des utilisateurs.',
   role_protege: 'Ce rôle ne peut pas être supprimé.',
-  role_admin_protege: 'Les droits du rôle admin ne peuvent pas être modifiés.',
+  role_admin_protege: 'Les droits du rôle webmaster ne peuvent pas être modifiés.',
   role_existant: 'Ce rôle existe déjà.',
   nom_invalide: 'Nom de rôle invalide (minuscules, chiffres, - et _).',
   libelle_manquant: 'Libellé manquant.',
@@ -1017,16 +1017,16 @@ TAB_LOADERS.roles = async () => {
   panel.innerHTML = `
     <p id="roles-msg" class="muted" role="status"></p>
     ${roles.map(r => {
-      const isAdmin = r.name === 'admin';
+      const isWebmaster = r.name === 'webmaster';
       return `
       <section class="card" data-role="${r.id}">
         <h2>${esc(r.label)} <small class="muted">(${esc(r.name)})</small></h2>
         <div class="field"><label>Libellé</label><input name="label" value="${esc(r.label)}"></div>
         <div class="checks">${permissions.map(p => `
-          <label class="check"><input type="checkbox" name="perm" value="${p.code}"${r.permissions.includes(p.code) ? ' checked' : ''}${isAdmin ? ' disabled' : ''}> ${esc(p.label)}</label>`).join('')}
+          <label class="check"><input type="checkbox" name="perm" value="${p.code}"${r.permissions.includes(p.code) ? ' checked' : ''}${isWebmaster ? ' disabled' : ''}> ${esc(p.label)}</label>`).join('')}
         </div>
         <p class="inline">
-          ${isAdmin ? '<span class="muted">Le rôle admin garde tous ses droits.</span>' : '<button data-save-role="' + r.id + '">Enregistrer</button> <button class="secondary" data-del-role="' + r.id + '">Supprimer</button>'}
+          ${isWebmaster ? '<span class="muted">Le rôle webmaster garde tous ses droits.</span>' : '<button data-save-role="' + r.id + '">Enregistrer</button> <button class="secondary" data-del-role="' + r.id + '">Supprimer</button>'}
         </p>
       </section>`;
     }).join('')}

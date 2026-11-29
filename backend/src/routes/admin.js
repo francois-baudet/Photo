@@ -170,15 +170,15 @@ router.patch('/roles/:id', requirePermission('role:manage'), async (req, res) =>
   const { label, permissions } = req.body || {};
   const { rows: found } = await query('SELECT name FROM roles WHERE id = $1', [id]);
   if (!found[0]) return res.status(404).json({ error: 'introuvable' });
-  const isAdminRole = found[0].name === 'admin';
+  const isWebmasterRole = found[0].name === 'webmaster';
 
   if (typeof label === 'string' && label.trim()) {
     await query('UPDATE roles SET label = $1 WHERE id = $2', [label.trim(), id]);
   }
 
   if (Array.isArray(permissions)) {
-    // Le rôle admin garde toujours tous ses droits, pour ne pas s'enfermer dehors
-    if (isAdminRole) return bad(res, 'role_admin_protege');
+    // Le rôle webmaster garde toujours tous ses droits
+    if (isWebmasterRole) return bad(res, 'role_admin_protege');
     const { rows: known } = await query('SELECT id, code FROM permissions WHERE code = ANY($1)', [permissions]);
     if (known.length !== permissions.length) return bad(res, 'permission_inconnue');
     await withTransaction(async client => {

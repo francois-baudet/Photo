@@ -13,6 +13,7 @@
   --border: #ddd6cc;
   --radius: 8px;
   --gutter: 16px;
+  --margin: 16px;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -275,6 +276,8 @@ td .thumb-btn { width: auto; }
   grid-auto-rows: var(--row-h, 80px);
   gap: 12px;
   margin-bottom: var(--gutter);
+  background: #ddd6cc;
+  border-radius: var(--radius);
 }
 .hm {
   grid-column: calc(var(--x) + 1) / span var(--w);
@@ -287,6 +290,7 @@ td .thumb-btn { width: auto; }
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: var(--gutter);
+  margin: var(--margin);
 }
 .hm-title { font-size: 1.05rem; margin: 0 0 8px; }
 .hm-post + .hm-post { border-top: 1px solid var(--border); margin-top: 12px; padding-top: 12px; }
