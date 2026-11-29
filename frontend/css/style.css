@@ -373,6 +373,20 @@ table.order-dirty .drag-handle { color: #d32f2f; }
 .upload-box { max-width: 520px; max-height: 85vh; overflow-y: auto; }
 .upload-box #upload-section { margin: 0 0 12px; box-shadow: none; }
 
+/* Tableau des concours (administration) : champs compacts, en-têtes sur plusieurs lignes, défilement si besoin */
+[data-panel="contests"] .table-wrap { overflow-x: auto; }
+[data-panel="contests"] table th { white-space: normal; font-size: 0.85rem; vertical-align: bottom; }
+[data-panel="contests"] table td { padding: 4px 6px; vertical-align: middle; }
+[data-panel="contests"] table input,
+[data-panel="contests"] table select { font-size: 0.85rem; padding: 2px 4px; width: auto; }
+[data-panel="contests"] input[name="title"] { width: 9em; }
+[data-panel="contests"] input[type="datetime-local"] { width: 8.5em; font-size: 0.78rem; padding: 2px 2px; }
+[data-panel="contests"] input[name="maxPhotos"],
+[data-panel="contests"] input[name="juryCount"] { width: 3.5em !important; }
+[data-panel="contests"] td select[name="notesVisibility"],
+[data-panel="contests"] td select[name="status"] { max-width: 8em; }
+[data-panel="contests"] td button { font-size: 0.85rem; padding: 3px 8px; margin: 2px 0; }
+
 /* Barre flottante « Enregistrer / Annuler » : visible seulement s'il y a une modification */
 .save-bar {
   position: fixed; right: 20px; bottom: 20px; z-index: 950;
