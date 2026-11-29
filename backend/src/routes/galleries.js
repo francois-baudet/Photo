@@ -122,8 +122,9 @@ router.get('/:id', attachUser, async (req, res) => {
 
   const fields = await photos.visibleFields();
   const { rows } = await query(
-    `SELECT p.id, p.title, p.owner_id, p.version, p.preview_path IS NOT NULL AS "hasPreview", m.data,
-            substring(p.raw_path from '[.][^.]*$') AS "rawExt"
+    `SELECT p.id, p.title, p.owner_id, p.version, p.favorite, p.preview_path IS NOT NULL AS "hasPreview", m.data,
+            substring(p.raw_path from '[.][^.]*$') AS "rawExt",
+            (SELECT u.display_name FROM users u WHERE u.id = p.owner_id) AS "ownerName"
        FROM photos p LEFT JOIN photo_metadata m ON m.photo_id = p.id
       WHERE p.gallery_id = $1
       ORDER BY p.created_at`,
@@ -148,6 +149,10 @@ router.get('/:id', attachUser, async (req, res) => {
     photos: rows.map(p => ({
       id: p.id,
       title: p.title,
+      ownerName: p.ownerName || null,
+      favorite: p.favorite,
+      // Coup de cœur : seulement pour l'auteur de la photo
+      canFavorite: req.user.id !== null && p.owner_id === req.user.id,
       rawExt: p.rawExt || '',
       thumbUrl: p.hasPreview ? `/api/photos/${p.id}/thumb?v=${p.version}` : null,
       previewUrl: p.hasPreview ? `/api/photos/${p.id}/preview?v=${p.version}` : null,
@@ -217,9 +222,10 @@ router.get('/:id/download', requireAuth, requirePermission('photo:download'), as
     return res.status(400).json({ error: 'selection_invalide' });
   }
   const { rows } = await query(
-    `SELECT id, title, raw_path FROM photos
-      WHERE gallery_id = $1 AND id = ANY($2::int[])
-      ORDER BY id`,
+    `SELECT p.id, p.title, p.raw_path, u.display_name AS author FROM photos p
+       LEFT JOIN users u ON u.id = p.owner_id
+      WHERE p.gallery_id = $1 AND p.id = ANY($2::int[])
+      ORDER BY p.id`,
     [gallery.id, ids]
   );
   if (!rows.length) return res.status(404).json({ error: 'introuvable' });
@@ -234,11 +240,12 @@ router.get('/:id/download', requireAuth, requirePermission('photo:download'), as
   });
   archive.pipe(res);
 
-  // Noms dans l'archive : titre de la photo + extension du fichier, sans doublon
+  // Noms dans l'archive : titre de la photo_auteur + extension du fichier, sans doublon
   const used = new Set();
   for (const p of rows) {
     const ext = path.extname(p.raw_path);
-    const base = safeName(p.title || `photo-${p.id}`);
+    const title = p.title || `photo-${p.id}`;
+    const base = safeName(p.author ? `${title}_${p.author}` : title);
     let name = `${base}${ext}`;
     for (let n = 2; used.has(name.toLowerCase()); n++) name = `${base} (${n})${ext}`;
     used.add(name.toLowerCase());

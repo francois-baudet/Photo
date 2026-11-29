@@ -1,6 +1,6 @@
 // Fichiers photo : miniature, aperçu, RAW. Contrôle de visibilité via la galerie.
 const router = require('express').Router();
-const { query } = require('../db/pool');
+const { query, withTransaction } = require('../db/pool');
 const { attachUser, requireAuth, hasPermission } = require('../middlewares/auth');
 const { canView, loadGallery } = require('./galleries');
 const photos = require('../services/photos');
@@ -126,6 +126,30 @@ router.post('/:id/rotate', requireAuth, async (req, res) => {
 
 // DELETE /api/photos/:id : supprimer une photo (propriétaire ou gestionnaire des utilisateurs)
 // PATCH /api/photos/:id  { title }  : renommer une photo (propriétaire ou gestionnaire)
+// PATCH /api/photos/:id/favorite  { favorite }  : coup de cœur, réservé à l'auteur de la photo.
+// Une seule photo en coup de cœur par auteur et par galerie : en désigner une retire l'ancienne.
+router.patch('/:id/favorite', requireAuth, async (req, res) => {
+  const id = Number(req.params.id);
+  const favorite = req.body ? req.body.favorite : undefined;
+  if (typeof favorite !== 'boolean') return res.status(400).json({ error: 'valeur_invalide' });
+
+  const { rows } = await query('SELECT gallery_id, owner_id FROM photos WHERE id = $1', [id]);
+  const photo = rows[0];
+  if (!photo) return res.status(404).json({ error: 'introuvable' });
+  if (photo.owner_id !== req.user.id) return res.status(403).json({ error: 'acces_refuse' });
+
+  await withTransaction(async client => {
+    if (favorite) {
+      await client.query(
+        'UPDATE photos SET favorite = false WHERE gallery_id = $1 AND owner_id = $2 AND favorite',
+        [photo.gallery_id, photo.owner_id]
+      );
+    }
+    await client.query('UPDATE photos SET favorite = $1 WHERE id = $2', [favorite, id]);
+  });
+  res.json({ ok: true });
+});
+
 router.patch('/:id', requireAuth, async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id)) return res.status(404).json({ error: 'introuvable' });

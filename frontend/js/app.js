@@ -451,12 +451,16 @@ async function pageGallery() {
   $('#photo-grid').innerHTML = photos.length
     ? photos.map((p, i) => `
         <figure class="photo">
+          ${gallery.canDownload ? `<label class="dl-check"><input type="checkbox" name="dl" value="${p.id}" aria-label="Sélectionner ${esc(p.title)}"></label>` : ''}
           <button class="thumb-btn" data-lb="${i}" aria-label="Agrandir ${esc(p.title)}">
             <div class="thumb" style="${p.thumbUrl ? `background-image:url('${p.thumbUrl}');background-size:cover;background-position:center` : ''}"></div>
           </button>
           <figcaption class="info">
-            <span class="info-title" title="${esc(p.title)}">${esc(p.title)}</span>
-            ${p.canRotate || p.canDelete || p.rawUrl ? `<button class="tool-btn" data-tools="${i}" title="Outils de la photo" aria-label="Outils de la photo">🔧</button>` : ''}
+            <span class="info-text">
+              <span class="info-title" title="${esc(p.title)}">${p.favorite ? '♥ ' : ''}${esc(p.title)}</span>
+              <span class="info-author">${esc(p.ownerName || '')}</span>
+            </span>
+            ${p.canRotate || p.canDelete || p.rawUrl || p.canFavorite ? `<button class="tool-btn" data-tools="${i}" title="Outils de la photo" aria-label="Outils de la photo">🔧</button>` : ''}
           </figcaption>
         </figure>`).join('')
     : '<p class="muted">Aucune photo pour le moment.</p>';
@@ -465,44 +469,7 @@ async function pageGallery() {
 
   document.querySelectorAll('[data-tools]').forEach(btn => btn.addEventListener('click', () => openToolsModal(photos[Number(btn.dataset.tools)])));
 
-  if (gallery.canEdit) {
-    const del = $('#btn-delete-gallery');
-    del.hidden = false;
-    del.addEventListener('click', async () => {
-      if (!confirm('Supprimer la galerie et toutes ses photos définitivement ?')) return;
-      try {
-        await api(`/galleries/${id}`, { method: 'DELETE' });
-        location.href = '/pages/galeries.html';
-      } catch (err) {
-        alert(err.message);
-      }
-    });
-  }
-
-  if (gallery.canEdit) {
-    $('#btn-visibility').hidden = false;
-    const edit = $('#visibility-form');
-    field(edit, 'visibility').innerHTML = VISIBILITIES
-      .map(v => `<option value="${v}"${v === gallery.visibility ? ' selected' : ''}>${v}</option>`).join('');
-    // Le dépôt se règle sur les galeries classiques ; une galerie de concours suit les règles du concours
-    const uploadField = field(edit, 'uploadAccess');
-    uploadField.closest('.field').hidden = gallery.kind !== 'classique';
-    uploadField.innerHTML = Object.entries(UPLOAD_ACCESS_LABELS)
-      .map(([v, label]) => `<option value="${v}"${v === gallery.uploadAccess ? ' selected' : ''}>${esc(label)}</option>`).join('');
-    edit.addEventListener('submit', async e => {
-      e.preventDefault();
-      const body = { visibility: field(edit, 'visibility').value };
-      if (gallery.kind === 'classique') body.uploadAccess = uploadField.value;
-      try {
-        await api(`/galleries/${id}`, { method: 'PATCH', body });
-        say($('#visibility-msg'), 'Réglages enregistrés.', true);
-      } catch (err) {
-        say($('#visibility-msg'), err.message);
-      }
-    });
-  }
-
-  if (gallery.canDownload && photos.length) setupDownload(id, photos);
+  if (gallery.canDownload && photos.length) setupDownload(id);
 
   if (gallery.contestId) {
     view.insertAdjacentHTML('afterbegin',
@@ -532,20 +499,39 @@ async function pageGallery() {
 }
 
 // ---------- Téléchargement : liste cochable des fichiers RAW, archive ZIP ----------
-function setupDownload(galleryId, photos) {
-  $('#btn-download').hidden = false;
-  const list = $('#download-list');
-  list.innerHTML = photos.map(p => `
-    <label class="check"><input type="checkbox" name="dl" value="${p.id}"> ${esc(p.title || '(sans titre)')}${p.rawExt ? ` <span class="muted">${esc(p.rawExt)}</span>` : ''}</label>`).join('');
-  const boxes = () => [...list.querySelectorAll('input[name="dl"]')];
-  $('#dl-all').addEventListener('click', () => boxes().forEach(b => { b.checked = true; }));
-  $('#dl-none').addEventListener('click', () => boxes().forEach(b => { b.checked = false; }));
-  $('#dl-go').addEventListener('click', () => {
-    const ids = boxes().filter(b => b.checked).map(b => b.value);
-    if (!ids.length) return say($('#download-msg'), 'Aucun fichier sélectionné.');
+// Mode « Télécharger des photos » : cases sur les vignettes, bouton flottant pour lancer l'archive
+function setupDownload(galleryId) {
+  const btn = $('#btn-download');
+  const grid = $('#photo-grid');
+  const float = $('#dl-float');
+  btn.hidden = false;
+  const selected = () => [...grid.querySelectorAll('input[name="dl"]:checked')].map(b => b.value);
+  const updateFloat = () => {
+    const n = selected().length;
+    float.textContent = n ? `Lancer le téléchargement (${n} photo${n > 1 ? 's' : ''})` : 'Lancer le téléchargement';
+    float.disabled = n === 0;
+  };
+  // Retour à l'affichage standard : plus de cases, bouton flottant masqué, sélection vidée
+  const exitMode = () => {
+    grid.classList.remove('dl-mode');
+    grid.querySelectorAll('input[name="dl"]').forEach(b => { b.checked = false; });
+    btn.textContent = 'Télécharger des photos';
+    float.hidden = true;
+  };
+  btn.addEventListener('click', () => {
+    if (grid.classList.contains('dl-mode')) return exitMode();
+    grid.classList.add('dl-mode');
+    btn.textContent = 'Annuler le téléchargement';
+    float.hidden = false;
+    updateFloat();
+  });
+  grid.addEventListener('change', e => { if (e.target.name === 'dl') updateFloat(); });
+  float.addEventListener('click', () => {
+    const ids = selected();
+    if (!ids.length) return;
     // Le serveur contrôle la permission et la visibilité ; la réponse est une pièce jointe ZIP
     location.href = `${API}/galleries/${galleryId}/download?ids=${ids.join(',')}`;
-    say($('#download-msg'), `Téléchargement de ${ids.length} fichier(s) lancé.`, true);
+    exitMode();
   });
 }
 
@@ -1771,28 +1757,27 @@ async function pageAdmin() {
 let LB_ITEMS = [];
 
 function registerLightbox(items) {
-  LB_ITEMS = items.map(p => ({ id: p.id, title: p.title, previewUrl: p.previewUrl || null, fullUrl: p.fullUrl || null }));
+  LB_ITEMS = items.map(p => ({ id: p.id, title: p.title, ownerName: p.ownerName || null, previewUrl: p.previewUrl || null, fullUrl: p.fullUrl || null }));
 }
 
-function openMetadata(photoId, parent) {
-  const modal = document.createElement('div');
-  modal.className = 'meta-modal';
-  modal.innerHTML = `<div class="meta-box" role="dialog" aria-label="Métadonnées">
-      <div class="inline" style="justify-content:space-between"><strong>Métadonnées</strong>
-        <button class="secondary" data-meta-close>Fermer</button></div>
-      <div id="meta-body"><p class="muted">Chargement…</p></div>
-    </div>`;
-  parent.appendChild(modal);
-  const close = () => modal.remove();
-  modal.addEventListener('click', e => { if (e.target === modal || e.target.closest('[data-meta-close]')) close(); });
+// Métadonnées affichées dans la visionneuse (panneau en haut à droite), mises en cache par photo
+const lbInfoCache = new Map();
 
+function renderLightboxInfo(photoId, body, isCurrent) {
+  if (lbInfoCache.has(photoId)) {
+    body.innerHTML = lbInfoCache.get(photoId);
+    return;
+  }
+  body.innerHTML = '<p class="muted">Chargement…</p>';
   api(`/photos/${photoId}/info`).then(({ metadata }) => {
     const rows = Object.entries(metadata).filter(([, v]) => v !== null && v !== undefined && v !== '');
-    $('#meta-body').innerHTML = rows.length
-      ? `<table>${rows.map(([k, v]) => `<tr><td class="muted">${esc(METADATA_LABELS[k] || k)}</td><td>${esc(v)}</td></tr>`).join('')}</table>`
+    const html = rows.length
+      ? `<table>${rows.map(([k, v]) => `<tr><td>${esc(METADATA_LABELS[k] || k)}</td><td>${esc(v)}</td></tr>`).join('')}</table>`
       : '<p class="muted">Aucune métadonnée affichée. Réglages dans le dashboard admin.</p>';
+    lbInfoCache.set(photoId, html);
+    if (isCurrent()) body.innerHTML = html;
   }).catch(err => {
-    $('#meta-body').innerHTML = `<p class="muted">${esc(err.message)}</p>`;
+    if (isCurrent()) body.innerHTML = `<p class="muted">${esc(err.message)}</p>`;
   });
 }
 
@@ -1805,25 +1790,40 @@ function openLightbox(startIndex) {
   overlay.setAttribute('aria-modal', 'true');
   overlay.innerHTML = `
     <div class="lb-bar">
-      <span class="lb-title"></span>
+      <span class="lb-titles">
+        <span class="lb-title"></span>
+        <span class="lb-author"></span>
+      </span>
       <span class="lb-actions">
-        <button class="lb-small" data-lb-info title="Métadonnées">ⓘ</button>
+        <button class="lb-small" data-lb-info title="Métadonnées" aria-expanded="false">ⓘ</button>
         <button class="lb-close" data-lb-close aria-label="Fermer">✕</button>
       </span>
     </div>
-    <div class="lb-stage">
-      <button class="lb-nav" data-lb-prev aria-label="Photo précédente">‹</button>
-      <img alt="">
-      <button class="lb-nav" data-lb-next aria-label="Photo suivante">›</button>
+    <div class="lb-main">
+      <div class="lb-stage">
+        <button class="lb-nav" data-lb-prev aria-label="Photo précédente">‹</button>
+        <img alt="">
+        <button class="lb-nav" data-lb-next aria-label="Photo suivante">›</button>
+      </div>
+      <aside class="lb-info" hidden>
+        <p class="lb-info-head"><strong>Métadonnées</strong></p>
+        <div class="lb-info-body"></div>
+      </aside>
     </div>`;
   document.body.appendChild(overlay);
   document.body.style.overflow = 'hidden';
 
   const img = overlay.querySelector('img');
+  const infoBox = overlay.querySelector('.lb-info');
+  const infoBody = infoBox.querySelector('.lb-info-body');
+  const infoBtn = overlay.querySelector('[data-lb-info]');
   const show = () => {
     const item = LB_ITEMS[current];
     overlay.querySelector('.lb-title').textContent = item.title;
+    overlay.querySelector('.lb-author').textContent = item.ownerName ? `Par ${item.ownerName}` : '';
     img.alt = item.title;
+    // Panneau des métadonnées ouvert : il suit la photo affichée
+    if (!infoBox.hidden) renderLightboxInfo(item.id, infoBody, () => LB_ITEMS[current] && LB_ITEMS[current].id === item.id);
     // Pleine qualité quand l'utilisateur y a droit (tout sauf visiteur), sinon l'aperçu
     const src = item.fullUrl || item.previewUrl;
     img.src = src || '';
@@ -1847,7 +1847,15 @@ function openLightbox(startIndex) {
     if (e.target.closest('[data-lb-close]')) return close();
     if (e.target.closest('[data-lb-prev]')) return step(-1);
     if (e.target.closest('[data-lb-next]')) return step(1);
-    if (e.target.closest('[data-lb-info]')) return openMetadata(LB_ITEMS[current].id, overlay);
+    if (e.target.closest('[data-lb-info]')) {
+      infoBox.hidden = !infoBox.hidden;
+      infoBtn.setAttribute('aria-expanded', String(!infoBox.hidden));
+      if (!infoBox.hidden) {
+        const id = LB_ITEMS[current].id;
+        renderLightboxInfo(id, infoBody, () => LB_ITEMS[current].id === id);
+      }
+      return;
+    }
     if (e.target.classList.contains('lb-stage')) close();
   });
   document.addEventListener('keydown', onKey);
@@ -1869,6 +1877,9 @@ function openToolsModal(p) {
     actions.push('<button class="secondary" data-act="cw">⟳ Rotation à droite</button>');
   }
   if (p.rawUrl) actions.push(`<a class="btn" href="${p.rawUrl}">Télécharger le RAW</a>`);
+  if (p.canFavorite) {
+    actions.push(`<button class="secondary" data-act="favorite">${p.favorite ? '♥ Retirer mon coup de cœur' : '♥ Mettre en coup de cœur'}</button>`);
+  }
   if (p.canDelete) actions.push('<button class="secondary" data-act="delete">Supprimer la photo</button>');
   modal.innerHTML = `<div class="meta-box" role="dialog" aria-label="Outils de la photo">
       <div class="inline" style="justify-content:space-between"><strong>${esc(p.title)}</strong>
@@ -1906,6 +1917,16 @@ function openToolsModal(p) {
       btn.disabled = true;
       try {
         await api(`/photos/${p.id}/rotate`, { method: 'POST', body: { direction: act } });
+        location.reload();
+      } catch (err) {
+        btn.disabled = false;
+        say($('#tools-msg'), err.message);
+      }
+    }
+    if (act === 'favorite') {
+      btn.disabled = true;
+      try {
+        await api(`/photos/${p.id}/favorite`, { method: 'PATCH', body: { favorite: !p.favorite } });
         location.reload();
       } catch (err) {
         btn.disabled = false;
