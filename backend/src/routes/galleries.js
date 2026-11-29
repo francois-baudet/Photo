@@ -123,6 +123,7 @@ router.get('/:id', attachUser, async (req, res) => {
   const fields = await photos.visibleFields();
   const { rows } = await query(
     `SELECT p.id, p.title, p.owner_id, p.version, p.favorite, p.preview_path IS NOT NULL AS "hasPreview", m.data,
+            p.attached_raw_path IS NOT NULL AS "hasAttachedRaw",
             substring(p.raw_path from '[.][^.]*$') AS "rawExt",
             (SELECT u.display_name FROM users u WHERE u.id = p.owner_id) AS "ownerName"
        FROM photos p LEFT JOIN photo_metadata m ON m.photo_id = p.id
@@ -158,7 +159,8 @@ router.get('/:id', attachUser, async (req, res) => {
       previewUrl: p.hasPreview ? `/api/photos/${p.id}/preview?v=${p.version}` : null,
       // Pleine qualité : tous sauf les visiteurs
       fullUrl: p.hasPreview && req.user.role !== 'visiteur' ? `/api/photos/${p.id}/full?v=${p.version}` : null,
-      rawUrl: editable ? `/api/photos/${p.id}/raw` : null,
+      // Lien RAW : fichier joint, ou fichier principal s'il s'agit d'un RAW
+      rawUrl: editable && (p.hasAttachedRaw || photos.isRawFile(`photo${p.rawExt || ''}`)) ? `/api/photos/${p.id}/raw` : null,
       canRotate: req.user.id !== null && (p.owner_id === req.user.id || hasPermission(req.user, 'user:manage')),
       canRename: req.user.id !== null && (p.owner_id === req.user.id || hasPermission(req.user, 'user:manage')),
       canDelete: req.user.id !== null && (p.owner_id === req.user.id || hasPermission(req.user, 'user:manage')),
@@ -222,7 +224,7 @@ router.get('/:id/download', requireAuth, requirePermission('photo:download'), as
     return res.status(400).json({ error: 'selection_invalide' });
   }
   const { rows } = await query(
-    `SELECT p.id, p.title, p.raw_path, u.display_name AS author FROM photos p
+    `SELECT p.id, p.title, COALESCE(p.attached_raw_path, p.raw_path) AS raw_path, u.display_name AS author FROM photos p
        LEFT JOIN users u ON u.id = p.owner_id
       WHERE p.gallery_id = $1 AND p.id = ANY($2::int[])
       ORDER BY p.id`,
@@ -287,14 +289,37 @@ router.post(
     const files = req.files || [];
     if (!files.length) return res.status(400).json({ error: 'aucun_fichier' });
 
+    // Galerie classique : JPEG seulement. Galerie de concours : chaque photo est un JPEG, et un RAW
+    // n'est accepté que joint à un JPEG de même nom envoyé dans le même lot.
+    const isContest = req.gallery.kind === 'concours';
+    const stem = f => path.parse(f.originalname).name.toLowerCase();
+    const jpegs = files.filter(f => !photos.isRawFile(f.originalname));
+    const raws = files.filter(f => photos.isRawFile(f.originalname));
+    const rawFor = new Map(); // nom du JPEG (minuscules) -> RAW joint
     const imported = [];
     const rejected = [];
-    for (const file of files) {
+    for (const raw of raws) {
+      if (!isContest) {
+        rejected.push({ name: raw.originalname, error: 'raw_interdit' });
+        continue;
+      }
+      const key = stem(raw);
+      if (rawFor.has(key) || !jpegs.some(j => stem(j) === key)) {
+        rejected.push({ name: raw.originalname, error: 'raw_sans_jpeg' });
+        continue;
+      }
+      rawFor.set(key, raw);
+    }
+    for (const file of jpegs) {
+      const key = stem(file);
+      const rawFile = rawFor.get(key) || null;
+      rawFor.delete(key); // un seul RAW par JPEG
       try {
         imported.push(await photos.importPhoto({
           galleryId: req.gallery.id,
           ownerId: req.user.id,
           file,
+          rawFile,
         }));
       } catch (err) {
         if (err instanceof photos.PhotoError) {
@@ -303,6 +328,7 @@ router.post(
           console.error(err);
           rejected.push({ name: file.originalname, error: 'traitement_echoue' });
         }
+        if (rawFile) rejected.push({ name: rawFile.originalname, error: 'traitement_echoue' });
       }
     }
     res.status(201).json({ imported, rejected });

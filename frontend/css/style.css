@@ -370,6 +370,21 @@ table.order-dirty .drag-handle { color: #d32f2f; }
 .modal-box h2 { margin-top: 0; }
 .modal-box ul { padding-left: 18px; }
 .modal-error { color: var(--accent); min-height: 1.2em; }
+.upload-box { max-width: 520px; max-height: 85vh; overflow-y: auto; }
+.upload-box #upload-section { margin: 0 0 12px; box-shadow: none; }
+
+/* Barre flottante « Enregistrer / Annuler » : visible seulement s'il y a une modification */
+.save-bar {
+  position: fixed; right: 20px; bottom: 20px; z-index: 950;
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  background: var(--surface); color: var(--text);
+  border: 1px solid var(--border); border-radius: var(--radius);
+  padding: 10px 14px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+}
+.save-bar[hidden] { display: none; }
+.save-bar-text { font-size: 0.9rem; color: var(--muted); }
+/* Boutons d'enregistrement des zones : remplacés par la barre flottante */
+.save-inline { display: none !important; }
 
 /* Téléchargement : cases de sélection sur les vignettes, bouton flottant */
 .dl-check { position: absolute; top: 8px; left: 8px; z-index: 2; display: none; background: rgba(255, 255, 255, 0.92); border-radius: 4px; padding: 4px; line-height: 0; }

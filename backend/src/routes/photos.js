@@ -76,8 +76,10 @@ router.get('/:id/:kind', attachUser, async (req, res) => {
   const column = KINDS[req.params.kind];
   if (!Number.isInteger(id) || !column) return res.status(404).json({ error: 'introuvable' });
 
+  // Pour le RAW : le fichier joint (concours) s'il existe, sinon le fichier principal
+  const expr = req.params.kind === 'raw' ? 'COALESCE(p.attached_raw_path, p.raw_path)' : `p.${column}`;
   const { rows } = await query(
-    `SELECT p.gallery_id, p.owner_id, p.${column} AS file FROM photos p WHERE p.id = $1`,
+    `SELECT p.gallery_id, p.owner_id, ${expr} AS file FROM photos p WHERE p.id = $1`,
     [id]
   );
   const photo = rows[0];

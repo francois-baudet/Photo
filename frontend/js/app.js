@@ -4,8 +4,118 @@
 
 const API = '/api';
 const VISIBILITIES = ['public', 'membres', 'concours', 'jury', 'admin', 'personne'];
-// Garde de sortie de l'administration : renvoie true s'il reste des modifications non enregistrées
-let UNSAVED_GUARD = null;
+// ---------- Modifications non enregistrées : barre flottante « Enregistrer / Annuler » ----------
+// Chaque zone suivie (formulaire, cartes, lignes) garde ses valeurs enregistrées. La barre n'apparaît
+// que s'il y a une modification ; elle enregistre ou annule toutes les zones modifiées.
+let CHANGE_TRACKERS = [];
+
+const CONTROL_SELECTOR = 'input, select, textarea';
+const controlsOf = el => [...el.querySelectorAll(CONTROL_SELECTOR)].filter(c => !['file', 'button', 'submit'].includes(c.type));
+const changeValues = el => controlsOf(el).map(c => (c.type === 'checkbox' || c.type === 'radio' ? c.checked : c.value));
+const sameValues = (a, b) => !!b && a.length === b.length && a.every((v, i) => v === b[i]);
+function restoreValues(el, values) {
+  controlsOf(el).forEach((c, i) => {
+    if (c.type === 'checkbox' || c.type === 'radio') c.checked = values[i];
+    else c.value = values[i];
+  });
+}
+
+function saveBar() {
+  let bar = document.getElementById('save-bar');
+  if (!bar) {
+    bar = document.createElement('div');
+    bar.id = 'save-bar';
+    bar.className = 'save-bar';
+    bar.hidden = true;
+    bar.innerHTML = `<span class="save-bar-text">Modifications non enregistrées</span>
+      <button type="button" class="secondary" data-bar-cancel>Annuler</button>
+      <button type="button" data-bar-save>Enregistrer</button>`;
+    bar.querySelector('[data-bar-cancel]').addEventListener('click', cancelChanges);
+    bar.querySelector('[data-bar-save]').addEventListener('click', saveChanges);
+    document.body.appendChild(bar);
+  }
+  return bar;
+}
+
+// Retire les zones qui ne répondent plus au critère (zones supprimées du DOM, ou remplacées)
+function pruneTrackers(keep) {
+  CHANGE_TRACKERS = CHANGE_TRACKERS.filter(t => {
+    const kept = keep(t);
+    if (!kept) t.dispose();
+    return kept;
+  });
+}
+
+function anyChanges() {
+  pruneTrackers(t => t.root.isConnected);
+  return CHANGE_TRACKERS.some(t => t.isDirty());
+}
+
+function refreshSaveBar() {
+  const dirty = anyChanges();
+  saveBar().hidden = !dirty;
+  return dirty;
+}
+
+async function saveChanges() {
+  const bar = saveBar();
+  bar.querySelectorAll('button').forEach(b => { b.disabled = true; });
+  try {
+    for (const t of [...CHANGE_TRACKERS]) {
+      if (!t.isDirty()) continue;
+      try { await t.save(); } catch (err) { /* la zone affiche son message */ }
+    }
+  } finally {
+    bar.querySelectorAll('button').forEach(b => { b.disabled = false; });
+    refreshSaveBar();
+  }
+}
+
+function cancelChanges() {
+  for (const t of [...CHANGE_TRACKERS]) if (t.isDirty()) t.cancel();
+  refreshSaveBar();
+}
+
+function clearTrackers() {
+  pruneTrackers(() => false);
+  refreshSaveBar();
+}
+
+// Suit une zone. units : sélecteur des blocs modifiables (cartes, lignes) ; sans units, la zone entière.
+// saveSel : bouton d'enregistrement de chaque bloc, déclenché pour les blocs modifiés (il est masqué).
+// isDirty / save / cancel : comportement propre à une zone (ex. onglet Galeries).
+// Un bloc enregistré sans rechargement déclenche 'saved' (bubbles) : ses valeurs deviennent la référence.
+function trackChanges(root, { units = null, saveSel = null, isDirty = null, save = null, cancel = null } = {}) {
+  pruneTrackers(t => t.root !== root && t.root.isConnected);
+  const blocks = () => (units ? [...root.querySelectorAll(units)] : [root]);
+  const reference = new Map();
+  const remember = el => reference.set(el, changeValues(el));
+  blocks().forEach(remember);
+  if (saveSel) blocks().forEach(b => b.querySelectorAll(saveSel).forEach(btn => btn.classList.add('save-inline')));
+  const changedBlocks = () => blocks().filter(b => !sameValues(changeValues(b), reference.get(b)));
+  const onSaved = e => {
+    if (blocks().includes(e.target)) remember(e.target);
+    refreshSaveBar();
+  };
+  const onChange = () => refreshSaveBar();
+  root.addEventListener('saved', onSaved);
+  root.addEventListener('input', onChange);
+  root.addEventListener('change', onChange);
+  const tracker = {
+    root,
+    isDirty: isDirty || (() => changedBlocks().length > 0),
+    save: save || (async () => { changedBlocks().forEach(b => b.querySelector(saveSel).click()); }),
+    cancel: cancel || (() => changedBlocks().forEach(b => restoreValues(b, reference.get(b)))),
+    dispose: () => {
+      root.removeEventListener('saved', onSaved);
+      root.removeEventListener('input', onChange);
+      root.removeEventListener('change', onChange);
+    },
+  };
+  CHANGE_TRACKERS.push(tracker);
+  refreshSaveBar();
+  return tracker;
+}
 const UPLOAD_ACCESS_LABELS = {
   proprietaire: 'Propriétaire et gestionnaires seulement',
   membres: 'Tous les membres autorisés à déposer',
@@ -20,6 +130,10 @@ const PERMISSIONS_ADMIN_TABS = {
 };
 const ERRORS = {
   titre_invalide: 'Titre invalide.',
+  raw_interdit: 'Les RAW ne sont pas acceptés dans les galeries : envoie le JPEG.',
+  raw_sans_jpeg: 'Ce RAW n\'a pas de photo de même nom dans cet envoi.',
+  format_non_accepte: 'Format non accepté : JPEG, JPG, PNG ou TIFF uniquement.',
+  traitement_echoue: 'Le traitement de ce fichier a échoué.',
   depot_invalide: 'Droit de dépôt invalide.',
   ordre_invalide: "L'ordre d'affichage doit être un nombre entier.",
   proprietaire_invalide: 'Propriétaire invalide.',
@@ -479,6 +593,47 @@ async function pageGallery() {
   if (gallery.canUpload) {
     $('#btn-upload').hidden = false;
     const form = $('#upload-form');
+    // Galerie classique : JPEG, JPG, PNG, TIFF. Galerie de concours : idem, et RAW joint à la photo de même nom.
+    const isContest = gallery.kind === 'concours';
+    field(form, 'files').accept = isContest
+      ? '.jpg,.jpeg,.png,.tif,.tiff,.nef,.nrw,.cr2,.cr3,.crw,.arw,.sr2,.srf,.raf,.dng,.orf,.rw2,.pef'
+      : '.jpg,.jpeg,.png,.tif,.tiff';
+    $('#upload-help').textContent = isContest
+      ? 'Formats : JPEG, JPG, PNG, TIFF. Un RAW se joint à la photo quand il porte le même nom, envoyé en même temps. 50 fichiers maximum, 200 Mo chacun.'
+      : 'Formats : JPEG, JPG, PNG, TIFF. 50 fichiers maximum, 200 Mo chacun.';
+
+    // Formulaire d'envoi dans une fenêtre modale ; la section revient à sa place à la fermeture
+    const section = $('#upload-section');
+    const home = section.parentNode;
+    const homeNext = section.nextSibling;
+    const openUpload = () => {
+      const overlay = document.createElement('div');
+      overlay.className = 'modal-overlay';
+      const box = document.createElement('div');
+      box.className = 'modal-box upload-box';
+      box.setAttribute('role', 'dialog');
+      box.setAttribute('aria-modal', 'true');
+      const close = document.createElement('button');
+      close.type = 'button';
+      close.className = 'secondary';
+      close.textContent = 'Fermer';
+      const onKey = e => { if (e.key === 'Escape') shut(); };
+      const shut = () => {
+        document.removeEventListener('keydown', onKey);
+        home.insertBefore(section, homeNext);
+        section.hidden = true;
+        overlay.remove();
+      };
+      close.addEventListener('click', shut);
+      overlay.addEventListener('click', e => { if (e.target === overlay) shut(); });
+      document.addEventListener('keydown', onKey);
+      section.hidden = false;
+      box.appendChild(section);
+      box.appendChild(close);
+      overlay.appendChild(box);
+      document.body.appendChild(overlay);
+    };
+    $('#btn-upload').addEventListener('click', openUpload);
     form.addEventListener('submit', async e => {
       e.preventDefault();
       const files = field(form, 'files').files;
@@ -675,6 +830,7 @@ async function renderContestEditor(contest, id) {
       </form>
     </section>`);
 
+  trackChanges($('#contest-edit-form'), { saveSel: 'button[type="submit"]' });
   $('#contest-edit-form').addEventListener('submit', async e => {
     e.preventDefault();
     const form = e.target;
@@ -821,7 +977,7 @@ async function renderRanking(contestId) {
 
 // Fermer ou recharger la page avec des modifications non enregistrées : confirmation du navigateur
 window.addEventListener('beforeunload', e => {
-  if (UNSAVED_GUARD && UNSAVED_GUARD()) {
+  if (anyChanges()) {
     e.preventDefault();
     e.returnValue = '';
   }
@@ -848,7 +1004,7 @@ const TAB_LOADERS = {};
 
 function openTab(tab) {
   // Modifications non enregistrées sur l'onglet courant : demander avant de changer
-  if (UNSAVED_GUARD && UNSAVED_GUARD()) {
+  if (anyChanges()) {
     askModal({
       title: 'Modifications non enregistrées',
       text: '<p>Tu as des modifications non enregistrées. Si tu changes d\'onglet maintenant, elles seront perdues.</p>',
@@ -857,12 +1013,12 @@ function openTab(tab) {
       danger: true,
     }).then(leave => {
       if (!leave) return;
-      UNSAVED_GUARD = null;
+      clearTrackers();
       openTab(tab);
     });
     return;
   }
-  UNSAVED_GUARD = null;
+  clearTrackers();
   document.querySelectorAll('[data-tab]').forEach(b => b.classList.toggle('secondary', b.dataset.tab !== tab));
   document.querySelectorAll('[data-panel]').forEach(p => { p.hidden = p.dataset.panel !== tab; });
   if (TAB_LOADERS[tab]) TAB_LOADERS[tab]().catch(err => {
@@ -927,6 +1083,7 @@ TAB_LOADERS.users = async () => {
     </form>
     </section>`;
 
+  trackChanges(panel, { units: '[id^="edit-user-"]', saveSel: '[data-save-user]' });
   panel.querySelectorAll('[data-save-user]').forEach(btn => btn.addEventListener('click', async () => {
     const id = btn.dataset.saveUser;
     const card = panel.querySelector(`#edit-user-${id}`);
@@ -1087,11 +1244,7 @@ TAB_LOADERS.galleries = async (flash = null) => {
   };
 
   panel.innerHTML = `
-    <p class="inline">
-      <button type="button" id="gal-save" disabled>Enregistrer</button>
-      <button type="button" class="secondary" id="gal-undo" disabled>Annuler les modifications</button>
-      <span id="galleries-msg" class="muted" role="status"></span>
-    </p>
+    <p id="galleries-msg" class="muted" role="status"></p>
     ${can(ME, 'gallery:create') ? `
     <p><button class="toggle" data-toggle="gal-new">+ Nouvelle galerie</button></p>
     <section class="card" id="gal-new" hidden>
@@ -1136,8 +1289,6 @@ TAB_LOADERS.galleries = async (flash = null) => {
     </p>`;
 
   const msg = $('#galleries-msg');
-  const saveBtn = $('#gal-save');
-  const undoBtn = $('#gal-undo');
   if (flash) say(msg, flash.text, flash.ok);
 
   // Valeurs enregistrées (référence pour repérer les modifications) et ordre enregistré
@@ -1203,11 +1354,9 @@ TAB_LOADERS.galleries = async (flash = null) => {
     });
     const table = panel.querySelector('table');
     if (table) table.classList.toggle('order-dirty', orderKey() !== savedOrder);
-    saveBtn.disabled = !dirty;
-    undoBtn.disabled = !dirty;
+    refreshSaveBar();
     return dirty;
   };
-  UNSAVED_GUARD = () => refresh();
 
   // Une galerie « personne » ne bouge qu'à l'enregistrement (rechargement du tableau)
   panel.addEventListener('input', refresh);
@@ -1242,8 +1391,7 @@ TAB_LOADERS.galleries = async (flash = null) => {
   });
 
   // Enregistrement global : modifications de lignes, puis ordre
-  saveBtn.addEventListener('click', async () => {
-    saveBtn.disabled = true;
+  const saveGalleries = async () => {
     try {
       for (const r of rowEls().filter(rowChanged)) {
         await api(`/admin/galleries/${idOf(r)}`, { method: 'PATCH', body: current(r) });
@@ -1259,8 +1407,9 @@ TAB_LOADERS.galleries = async (flash = null) => {
       say(msg, err.message);
       refresh();
     }
-  });
-  undoBtn.addEventListener('click', () => TAB_LOADERS.galleries({ text: 'Modifications annulées.', ok: true }));
+  };
+  const undoGalleries = () => TAB_LOADERS.galleries({ text: 'Modifications annulées.', ok: true });
+  trackChanges(panel, { isDirty: () => orderKey() !== savedOrder || rowEls().some(rowChanged), save: saveGalleries, cancel: undoGalleries });
 
   // Création : refusée tant que le tableau a des modifications non enregistrées (le rechargement les effacerait)
   const newForm = panel.querySelector('#gal-form');
@@ -1344,6 +1493,7 @@ TAB_LOADERS.roles = async () => {
     </form>
     </section>`;
 
+  trackChanges(panel, { units: '[data-role]', saveSel: '[data-save-role]' });
   panel.querySelectorAll('[data-save-role]').forEach(btn => btn.addEventListener('click', async () => {
     const card = panel.querySelector(`[data-role="${btn.dataset.saveRole}"]`);
     const body = {
@@ -1352,6 +1502,7 @@ TAB_LOADERS.roles = async () => {
     };
     try {
       await api(`/admin/roles/${btn.dataset.saveRole}`, { method: 'PATCH', body });
+      card.dispatchEvent(new Event('saved', { bubbles: true }));
       say($('#roles-msg'), 'Rôle enregistré.', true);
     } catch (err) { say($('#roles-msg'), err.message); }
   }));
@@ -1388,11 +1539,13 @@ TAB_LOADERS.visibility = async () => {
         </tr>`).join('')}</tbody>
     </table></div>`;
 
+  trackChanges(panel, { units: '[data-level]', saveSel: '[data-save-level]' });
   panel.querySelectorAll('[data-save-level]').forEach(btn => btn.addEventListener('click', async () => {
     const row = panel.querySelector(`[data-level="${btn.dataset.saveLevel}"]`);
     const roleIds = [...row.querySelectorAll('[name="role"]:checked')].map(i => Number(i.value));
     try {
       await api(`/admin/visibility/${btn.dataset.saveLevel}`, { method: 'PUT', body: { roleIds } });
+      row.dispatchEvent(new Event('saved', { bubbles: true }));
       say($('#vis-msg'), `Niveau « ${btn.dataset.saveLevel} » enregistré.`, true);
     } catch (err) { say($('#vis-msg'), err.message); }
   }));
@@ -1432,6 +1585,7 @@ TAB_LOADERS.posts = async () => {
       TAB_LOADERS.posts();
     } catch (err) { say($('#posts-msg'), err.message); }
   });
+  trackChanges(panel, { units: '[data-post]', saveSel: '[data-save-post]' });
   panel.querySelectorAll('[data-save-post]').forEach(btn => btn.addEventListener('click', async () => {
     const card = panel.querySelector(`[data-post="${btn.dataset.savePost}"]`);
     try {
@@ -1443,6 +1597,7 @@ TAB_LOADERS.posts = async () => {
           published: card.querySelector('[name="published"]').checked,
         },
       });
+      card.dispatchEvent(new Event('saved', { bubbles: true }));
       say($('#posts-msg'), 'Billet enregistré.', true);
     } catch (err) { say($('#posts-msg'), err.message); }
   }));
@@ -1632,6 +1787,7 @@ TAB_LOADERS.home = async () => {
       ${eventsData.events.map(eventCard).join('')}` : ''}`;
 
   // Bannière
+  trackChanges(panel.querySelector('#hero-form'), { saveSel: 'button[type="submit"]' });
   panel.querySelector('#hero-form').addEventListener('submit', async e => {
     e.preventDefault();
     const f = e.target;
@@ -1641,11 +1797,13 @@ TAB_LOADERS.home = async () => {
         sousTitre: field(f, 'sousTitre').value,
         logo: field(f, 'logo').checked,
       } });
+      f.dispatchEvent(new Event('saved', { bubbles: true }));
       say($('#home-msg'), 'Bannière enregistrée.', true);
     } catch (err) { say($('#home-msg'), err.message); }
   });
 
   // Grille
+  trackChanges(panel.querySelector('#grid-form'), { saveSel: 'button[type="submit"]' });
   panel.querySelector('#grid-form').addEventListener('submit', async e => {
     e.preventDefault();
     const f = e.target;
@@ -1668,6 +1826,7 @@ TAB_LOADERS.home = async () => {
   });
 
   // Modules : enregistrer et supprimer
+  trackChanges(panel, { units: '[data-module], [data-event]', saveSel: '[data-save-module], [data-save-event]' });
   panel.querySelectorAll('[data-save-module]').forEach(btn => btn.addEventListener('click', async () => {
     const card = panel.querySelector(`[data-module="${btn.dataset.saveModule}"]`);
     const type = modules.find(m => m.id === Number(btn.dataset.saveModule)).type;
@@ -1734,6 +1893,7 @@ TAB_LOADERS.settings = async () => {
       <p><button type="submit">Enregistrer</button> <span id="settings-msg" class="muted" role="status"></span></p>
     </form>`;
 
+  trackChanges($('#settings-form'), { saveSel: 'button[type="submit"]' });
   $('#settings-form').addEventListener('submit', async e => {
     e.preventDefault();
     const f = e.target;
@@ -1741,6 +1901,7 @@ TAB_LOADERS.settings = async () => {
     try {
       await api('/admin/settings/club_name', { method: 'PUT', body: { value: field(f, 'club_name').value.trim() } });
       await api('/admin/settings/metadata_fields', { method: 'PUT', body: { value: fields } });
+      f.dispatchEvent(new Event('saved', { bubbles: true }));
       say($('#settings-msg'), 'Réglages enregistrés.', true);
     } catch (err) { say($('#settings-msg'), err.message); }
   });

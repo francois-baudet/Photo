@@ -15,15 +15,16 @@ const ROOT = path.resolve(config.storageDir);
 const PREVIEW_WIDTH = 1200;
 const THUMB_WIDTH = 300;
 
-// Formats acceptés : RAW des marques courantes + DNG (Adobe, DxO) + JPEG
-const ACCEPTED_EXTENSIONS = new Set([
+// Formats d'image des photos : JPEG, PNG, TIFF (utilisables dans toutes les galeries)
+const IMAGE_EXTENSIONS = new Set(['.jpg', '.jpeg', '.png', '.tif', '.tiff']);
+// Formats RAW (uniquement joints à une photo dans une galerie de concours) : marques courantes + DNG
+const RAW_EXTENSIONS = new Set([
   '.nef', '.nrw',           // Nikon
   '.cr2', '.cr3', '.crw',   // Canon
   '.arw', '.sr2', '.srf',   // Sony
   '.raf',                   // Fujifilm
   '.dng',                   // Adobe / DxO
   '.orf', '.rw2', '.pef',   // Olympus, Panasonic, Pentax
-  '.jpg', '.jpeg',
 ]);
 const JPEG_EXTENSIONS = new Set(['.jpg', '.jpeg']);
 
@@ -45,8 +46,14 @@ function absolutePath(relative) {
   return path.join(ROOT, relative);
 }
 
-function isAccepted(filename) {
-  return ACCEPTED_EXTENSIONS.has(path.extname(filename).toLowerCase());
+// RAW : format RAW reconnu
+function isRawFile(filename) {
+  return RAW_EXTENSIONS.has(path.extname(filename).toLowerCase());
+}
+
+// Image de photo : JPEG, PNG ou TIFF
+function isImageFile(filename) {
+  return IMAGE_EXTENSIONS.has(path.extname(filename).toLowerCase());
 }
 
 // Métadonnées complètes lues par exiftool (toutes marques, RAW et DNG inclus)
@@ -99,25 +106,25 @@ function displayMetadata(meta, fields) {
   return out;
 }
 
-// Importe un fichier déjà écrit par multer dans storage/raw
-async function importPhoto({ galleryId, ownerId, file }) {
-  if (!isAccepted(file.originalname)) {
+// Importe une photo JPEG déjà écrite par multer dans storage/raw.
+// rawFile (optionnel) : le RAW joint à cette photo, dans une galerie de concours.
+async function importPhoto({ galleryId, ownerId, file, rawFile = null }) {
+  if (!isImageFile(file.originalname)) {
     await fs.rm(file.path, { force: true });
     throw new PhotoError('format_non_accepte');
   }
 
-  const ext = path.extname(file.originalname).toLowerCase();
   const title = path.parse(file.originalname).name;
   const rawRelative = path.relative(ROOT, file.path);
+  const attachedRelative = rawFile ? path.relative(ROOT, rawFile.path) : null;
   const meta = await readMetadata(file.path);
 
-  let source = await extractEmbeddedJpeg(file.path);
-  if (!source && JPEG_EXTENSIONS.has(ext)) source = await fs.readFile(file.path);
+  const source = await fs.readFile(file.path);
 
   const { rows } = await query(
-    `INSERT INTO photos (gallery_id, owner_id, title, raw_path)
-     VALUES ($1, $2, $3, $4) RETURNING id`,
-    [galleryId, ownerId, title, rawRelative]
+    `INSERT INTO photos (gallery_id, owner_id, title, raw_path, attached_raw_path)
+     VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+    [galleryId, ownerId, title, rawRelative, attachedRelative]
   );
   const photoId = rows[0].id;
 
@@ -157,7 +164,7 @@ async function visibleFields() {
 //  - RAW  : le JPEG complet embarqué dans le fichier, extrait à la première demande puis conservé.
 // Renvoie null si aucune image n'est disponible.
 async function fullImagePath(photo) {
-  if (JPEG_EXTENSIONS.has(path.extname(photo.raw_path).toLowerCase())) return absolutePath(photo.raw_path);
+  if (isImageFile(photo.raw_path)) return absolutePath(photo.raw_path);
   if (photo.full_path) {
     const existing = absolutePath(photo.full_path);
     if (await fs.access(existing).then(() => true, () => false)) return existing;
@@ -194,6 +201,8 @@ async function rotateFiles(relativePaths, angle) {
 
 module.exports = {
   PhotoError,
+  isRawFile,
+  isImageFile,
   deleteFiles,
   rotateFiles,
   ROOT,

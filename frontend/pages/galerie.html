@@ -18,13 +18,13 @@
     <h1 id="gallery-title">Galerie</h1>
     <div id="gallery-view">
       <p class="inline">
-        <button class="toggle" id="btn-upload" data-toggle="upload-section" hidden>+ Déposer des photos</button>
+        <button class="toggle" id="btn-upload" hidden>+ Déposer des photos</button>
         <button class="toggle secondary" id="btn-download" hidden>Télécharger des photos</button>
       </p>
       <section id="photo-grid" class="grid"></section>
       <section class="card" id="upload-section" hidden>
         <h2>Déposer des photos</h2>
-        <p class="muted">RAW (NEF, CR2, CR3, ARW, RAF, DNG…) ou JPEG. 50 fichiers maximum, 200 Mo chacun.</p>
+        <p class="muted" id="upload-help"></p>
         <form id="upload-form">
           <input type="file" name="files" multiple accept=".nef,.nrw,.cr2,.cr3,.crw,.arw,.sr2,.srf,.raf,.dng,.orf,.rw2,.pef,.jpg,.jpeg">
           <p><button type="submit">Envoyer</button></p>
