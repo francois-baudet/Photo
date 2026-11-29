@@ -288,18 +288,34 @@ router.put('/settings/:key', requirePermission('settings:manage'), async (req, r
 });
 
 // ---------- Concours ----------
+// PUT /contests/order  { ids } : ordre d'affichage de tous les concours (position = sort_order)
+router.put('/contests/order', requirePermission('contest:manage'), async (req, res) => {
+  const ids = req.body ? req.body.ids : undefined;
+  if (!Array.isArray(ids) || !ids.every(Number.isInteger) || new Set(ids).size !== ids.length) {
+    return bad(res, 'ordre_invalide');
+  }
+  const { rows } = await query('SELECT id FROM contests');
+  if (rows.length !== ids.length || !rows.every(r => ids.includes(r.id))) return bad(res, 'ordre_incomplet');
+  await withTransaction(async client => {
+    for (let i = 0; i < ids.length; i++) {
+      await client.query('UPDATE contests SET sort_order = $1 WHERE id = $2', [i + 1, ids[i]]);
+    }
+  });
+  res.json({ ok: true });
+});
+
 // Liste des concours avec leurs paramètres, pour l'onglet Concours (permission contest:manage)
 router.get('/contests', requirePermission('contest:manage'), async (req, res) => {
   await require('./contests').applySchedules();
   const { rows } = await query(
     `SELECT c.id, c.title, c.status, c.jury_count AS "juryCount",
-            c.max_photos AS "maxPhotos", c.opens_at AS "opensAt", c.closes_at AS "closesAt",
+            c.max_photos AS "maxPhotos", c.opens_at AS "opensAt", c.closes_at AS "closesAt", c.sort_order AS "sortOrder",
             c.notes_visibility AS "notesVisibility", c.gallery_id AS "galleryId", g.kind AS "galleryKind",
             (SELECT COUNT(*)::int FROM photos p WHERE p.gallery_id = c.gallery_id) AS "photoCount",
             COALESCE((SELECT array_agg(m.user_id ORDER BY m.user_id) FROM contest_members m WHERE m.contest_id = c.id), '{}') AS "memberIds",
             COALESCE((SELECT array_agg(j.user_id ORDER BY j.user_id) FROM contest_jurors j WHERE j.contest_id = c.id), '{}') AS "jurorIds"
        FROM contests c LEFT JOIN galleries g ON g.id = c.gallery_id
-      ORDER BY c.created_at DESC`
+      ORDER BY (c.status = 'archive'), c.sort_order, c.created_at DESC`
   );
   res.json({ contests: rows });
 });

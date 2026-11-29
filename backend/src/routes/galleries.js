@@ -62,7 +62,7 @@ async function canUploadTo(gallery, user) {
        FROM contests c WHERE c.gallery_id = $1`,
     [gallery.id, user.id]
   );
-  return Boolean(rows[0] && rows[0].member && rows[0].status !== 'clos');
+  return Boolean(rows[0] && rows[0].member && !['clos', 'archive', 'pause'].includes(rows[0].status));
 }
 
 // GET /api/galleries : galeries visibles pour le rôle courant (anonyme = visiteur)

@@ -386,6 +386,17 @@ table.order-dirty .drag-handle { color: #d32f2f; }
 [data-panel="contests"] td select[name="notesVisibility"],
 [data-panel="contests"] td select[name="status"] { max-width: 8em; }
 [data-panel="contests"] td button { font-size: 0.85rem; padding: 3px 8px; margin: 2px 0; }
+[data-panel="contests"] tr.is-archived td { opacity: 0.5; }
+
+/* Menu d'actions d'un concours (bouton « … ») */
+.menu-list { display: flex; flex-direction: column; gap: 4px; margin: 8px 0 12px; }
+.menu-list button, .menu-list a {
+  display: block; width: 100%; text-align: left; margin: 0; padding: 8px 10px;
+  background: transparent; color: var(--text); border: 1px solid var(--border); border-radius: 6px;
+  text-decoration: none; font: inherit; cursor: pointer;
+}
+.menu-list button:hover, .menu-list a:hover { border-color: var(--accent); }
+.menu-list .danger-item { color: var(--accent); }
 
 /* Barre flottante « Enregistrer / Annuler » : visible seulement s'il y a une modification */
 .save-bar {
