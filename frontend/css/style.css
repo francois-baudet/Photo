@@ -94,10 +94,14 @@ h2 { font-size: 1.2rem; margin: 1em 0 0.5em; }
 }
 .hero h1 { margin-top: 0; }
 
+/* Grille des photos d'une galerie : 4 vignettes en largeur, 2 sur téléphone */
 .grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
+}
+@media (max-width: 600px) {
+  .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 }
 
 .photo {
@@ -110,8 +114,16 @@ h2 { font-size: 1.2rem; margin: 1em 0 0.5em; }
   aspect-ratio: 4 / 3;
   background: linear-gradient(135deg, var(--accent), var(--border));
 }
-.photo .info { padding: 8px; font-size: 0.9rem; }
+/* Légende discrète sous la vignette */
+.photo .info {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  padding: 4px 8px; font-size: 0.78rem; color: var(--muted); line-height: 1.3;
+}
 .photo .info small { color: var(--muted); display: block; }
+/* Une seule ligne : titre tronqué à gauche, bouton d'options à droite */
+.photo .info-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.photo .info .tool-btn { flex-shrink: 0; font-size: 0.8rem; padding: 0 6px; margin-top: 0; opacity: 0.7; }
+.photo .info .tool-btn:hover { opacity: 1; }
 
 .badge {
   display: inline-block;
@@ -216,7 +228,8 @@ td .thumb-btn { width: auto; }
 }
 .lb-small:hover, .lb-close:hover { opacity: 1; }
 .lb-stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; }
-.lb-stage img { max-width: calc(100% - 110px); max-height: calc(100vh - 70px); object-fit: contain; }
+/* Zone d'affichage fixe : chaque photo, paysage ou portrait, occupe le maximum de cette zone sans être déformée */
+.lb-stage img { width: calc(100% - 110px); height: calc(100vh - 70px); object-fit: contain; }
 .lb-nav {
   background: rgba(255, 255, 255, 0.12); color: #fff; border: 0; border-radius: 6px;
   font-size: 2rem; line-height: 1; padding: 6px 14px; margin: 0 6px; cursor: pointer;
@@ -253,3 +266,78 @@ td .thumb-btn { width: auto; }
 .tool-btn:hover { border-color: var(--accent); }
 .tools-list { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
 .tools-list button, .tools-list a { text-align: left; }
+
+/* ---- Page d'accueil : grille de modules ----
+   Chaque module (.hm) reçoit ses positions en variables : --x, --y, --w, --h (en cases), --order (mobile). */
+.home-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--cols, 12), minmax(0, 1fr));
+  grid-auto-rows: var(--row-h, 80px);
+  gap: 12px;
+  margin-bottom: var(--gutter);
+}
+.hm {
+  grid-column: calc(var(--x) + 1) / span var(--w);
+  grid-row: calc(var(--y) + 1) / span var(--h);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: auto;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: var(--gutter);
+}
+.hm-title { font-size: 1.05rem; margin: 0 0 8px; }
+.hm-post + .hm-post { border-top: 1px solid var(--border); margin-top: 12px; padding-top: 12px; }
+.hm-post h3 { margin: 0 0 4px; font-size: 1rem; }
+
+/* Aperçu dans l'administration : boîtes légères, sans contenu */
+.hm-preview { background: transparent; border-style: dashed; justify-content: center; font-size: 0.85rem; }
+.hm-preview strong { display: block; }
+
+/* Carrousel */
+.carousel { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.car-stage { position: relative; flex: 1; min-height: 180px; border-radius: 6px; overflow: hidden; background: var(--border); }
+.car-slide { position: absolute; inset: 0; margin: 0; opacity: 0; transition: opacity 0.4s; pointer-events: none; }
+.car-slide.is-active { opacity: 1; pointer-events: auto; }
+.car-slide img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.car-slide figcaption {
+  position: absolute; left: 0; right: 0; bottom: 0; padding: 6px 10px;
+  background: rgba(0, 0, 0, 0.55); color: #fff; font-size: 0.85rem;
+}
+.car-slide figcaption span { opacity: 0.8; }
+.car-nav { justify-content: space-between; margin: 8px 0 0; }
+
+/* Calendrier du mois */
+.cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; text-align: center; font-size: 0.85rem; margin-bottom: 10px; }
+.cal-weekday { color: var(--muted); font-weight: 600; }
+.cal-cell { padding: 4px 0; border-radius: 4px; }
+.cal-today { outline: 2px solid var(--text); outline-offset: -2px; }
+.cal-event { background: var(--accent); color: var(--accent-text); font-weight: 600; }
+.cal-list { margin: 0; padding-left: 18px; font-size: 0.9rem; }
+.cal-list li + li { margin-top: 4px; }
+
+/* Liens utiles */
+.link-list { margin: 0; padding-left: 18px; }
+.link-list li + li { margin-top: 6px; }
+
+/* Résultats du concours */
+.result-list { list-style: none; margin: 0; padding: 0; }
+.result-list li { display: flex; align-items: baseline; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--border); }
+.result-list li:last-child { border-bottom: 0; }
+.result-list li > span:nth-child(2) { flex: 1; min-width: 0; }
+.result-rank { font-weight: 700; color: var(--accent); min-width: 1.5em; }
+
+/* Bannière d'accueil */
+.hero-inner { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.hero-inner h1 { margin: 0; }
+.hero-inner p { margin: 0; opacity: 0.9; }
+.hero-logo { height: 72px; width: auto; background: #fff; border-radius: 8px; padding: 6px 10px; margin-bottom: 4px; }
+
+/* Mobile : les modules s'empilent, dans l'ordre de la grille */
+@media (max-width: 700px) {
+  .home-grid { grid-template-columns: 1fr; grid-auto-rows: auto; }
+  .hm { grid-column: 1 / -1; grid-row: auto; order: var(--order); min-height: 180px; }
+  .car-stage { min-height: 220px; }
+}
