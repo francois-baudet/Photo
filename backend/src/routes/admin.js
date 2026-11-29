@@ -287,4 +287,109 @@ router.put('/settings/:key', requirePermission('settings:manage'), async (req, r
   res.json({ ok: true });
 });
 
+// ---------- Galeries ----------
+// Une galerie de concours se gère depuis le concours : elle n'est pas supprimable ici (notes et concours).
+const UPLOAD_ACCESS = ['proprietaire', 'membres'];
+// Les galeries « personne » (masquées) restent dans le tableau, en bas, grisées
+const GALLERY_VISIBILITIES = [...VISIBILITIES, 'personne'];
+const photoService = require('../services/photos');
+
+router.get('/galleries', requirePermission('gallery:manage'), async (req, res) => {
+  const { rows } = await query(
+    `SELECT g.id, g.title, g.visibility, g.upload_access AS "uploadAccess", g.sort_order AS "sortOrder",
+            g.kind, g.owner_id AS "ownerId", u.display_name AS "ownerName",
+            (SELECT COUNT(*)::int FROM photos p WHERE p.gallery_id = g.id) AS "photoCount"
+       FROM galleries g LEFT JOIN users u ON u.id = g.owner_id
+      WHERE g.kind = 'classique'
+      ORDER BY (g.visibility = 'personne'), g.sort_order, g.created_at`
+  );
+  const { rows: owners } = await query(
+    'SELECT id, display_name AS "displayName" FROM users WHERE active ORDER BY display_name'
+  );
+  res.json({ galleries: rows, owners });
+});
+
+// PUT /galleries/order  { ids } : nouvel ordre d'affichage, liste complète (position = sort_order)
+router.put('/galleries/order', requirePermission('gallery:manage'), async (req, res) => {
+  const ids = req.body ? req.body.ids : undefined;
+  if (!Array.isArray(ids) || !ids.every(Number.isInteger) || new Set(ids).size !== ids.length) {
+    return bad(res, 'ordre_invalide');
+  }
+  const { rows } = await query("SELECT id FROM galleries WHERE kind = 'classique'");
+  if (rows.length !== ids.length || !rows.every(r => ids.includes(r.id))) return bad(res, 'ordre_incomplet');
+  await withTransaction(async client => {
+    for (let i = 0; i < ids.length; i++) {
+      await client.query('UPDATE galleries SET sort_order = $1 WHERE id = $2', [i + 1, ids[i]]);
+    }
+  });
+  res.json({ ok: true });
+});
+
+// PATCH : champs modifiables seuls ; ownerId null = galerie du club
+router.patch('/galleries/:id', requirePermission('gallery:manage'), async (req, res) => {
+  const id = Number(req.params.id);
+  const { rows: found } = await query('SELECT id FROM galleries WHERE id = $1', [id]);
+  if (!found[0]) return res.status(404).json({ error: 'introuvable' });
+
+  const b = req.body || {};
+  const sets = [];
+  const vals = [];
+  const set = (column, value) => { vals.push(value); sets.push(`${column} = $${vals.length}`); };
+
+  if (b.title !== undefined) {
+    if (typeof b.title !== 'string' || !b.title.trim() || b.title.trim().length > 120) return bad(res, 'titre_invalide');
+    set('title', b.title.trim());
+  }
+  if (b.visibility !== undefined) {
+    if (!GALLERY_VISIBILITIES.includes(b.visibility)) return bad(res, 'visibilite_invalide');
+    set('visibility', b.visibility);
+  }
+  if (b.uploadAccess !== undefined) {
+    if (!UPLOAD_ACCESS.includes(b.uploadAccess)) return bad(res, 'depot_invalide');
+    set('upload_access', b.uploadAccess);
+  }
+  if (b.sortOrder !== undefined) {
+    if (!Number.isInteger(b.sortOrder) || Math.abs(b.sortOrder) > 100000) return bad(res, 'ordre_invalide');
+    set('sort_order', b.sortOrder);
+  }
+  if (b.ownerId !== undefined) {
+    if (b.ownerId !== null) {
+      if (!Number.isInteger(b.ownerId)) return bad(res, 'proprietaire_invalide');
+      const { rows: owner } = await query('SELECT id FROM users WHERE id = $1', [b.ownerId]);
+      if (!owner[0]) return bad(res, 'proprietaire_invalide');
+    }
+    set('owner_id', b.ownerId);
+  }
+  if (!sets.length) return bad(res, 'valeur_manquante');
+
+  vals.push(id);
+  await query(`UPDATE galleries SET ${sets.join(', ')} WHERE id = $${vals.length}`, vals);
+  res.json({ ok: true });
+});
+
+// DELETE : exige le mot de passe de l'administrateur connecté
+router.delete('/galleries/:id', requirePermission('gallery:manage'), async (req, res) => {
+  const id = Number(req.params.id);
+  const password = req.body ? req.body.password : undefined;
+  if (typeof password !== 'string' || !password) return bad(res, 'mot_de_passe_requis');
+
+  const { rows: me } = await query('SELECT password_hash FROM users WHERE id = $1', [req.user.id]);
+  if (!me[0] || !(await bcrypt.compare(password, me[0].password_hash))) {
+    return res.status(403).json({ error: 'mot_de_passe_incorrect' });
+  }
+
+  const { rows: found } = await query('SELECT id, kind FROM galleries WHERE id = $1', [id]);
+  if (!found[0]) return res.status(404).json({ error: 'introuvable' });
+  if (found[0].kind === 'concours') return bad(res, 'galerie_de_concours');
+
+  // Photos et fichiers partent avec la galerie (suppression en cascade)
+  const { rows: files } = await query(
+    'SELECT raw_path, preview_path, thumb_path, full_path FROM photos WHERE gallery_id = $1',
+    [id]
+  );
+  await query('DELETE FROM galleries WHERE id = $1', [id]);
+  await photoService.deleteFiles(files.flatMap(f => [f.raw_path, f.preview_path, f.thumb_path, f.full_path]));
+  res.json({ ok: true });
+});
+
 module.exports = router;

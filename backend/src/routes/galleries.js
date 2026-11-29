@@ -9,6 +9,8 @@ const { attachUser, requireAuth, requirePermission, hasPermission } = require('.
 const photos = require('../services/photos');
 
 const VISIBILITIES = ['public', 'membres', 'concours', 'jury', 'admin'];
+// « personne » : galerie masquée de tous (voir migration 015)
+const GALLERY_VISIBILITIES = [...VISIBILITIES, 'personne'];
 // Qui peut déposer des photos dans une galerie classique (voir migration 009)
 const UPLOAD_ACCESS = ['proprietaire', 'membres'];
 const MAX_FILE_SIZE = 200 * 1024 * 1024; // 200 Mo par fichier RAW
@@ -66,16 +68,16 @@ async function canUploadTo(gallery, user) {
 // GET /api/galleries : galeries visibles pour le rôle courant (anonyme = visiteur)
 router.get('/', attachUser, async (req, res) => {
   const { rows } = await query(
-    `SELECT g.id, g.title, g.visibility, g.kind, u.display_name AS author,
+    `SELECT g.id, g.title, g.visibility, g.kind, COALESCE(u.display_name, 'Club') AS author,
             c.id AS "contestId",
             (SELECT COUNT(*)::int FROM photos p WHERE p.gallery_id = g.id) AS "photoCount"
        FROM galleries g
-       JOIN users u ON u.id = g.owner_id
+       LEFT JOIN users u ON u.id = g.owner_id
        LEFT JOIN contests c ON c.gallery_id = g.id
        JOIN visibility_access va ON va.visibility = g.visibility
        JOIN roles r ON r.id = va.role_id AND r.name = $1
       WHERE g.kind = 'classique'
-      ORDER BY g.created_at DESC`,
+      ORDER BY g.sort_order, g.created_at DESC`,
     [req.user.role]
   );
   res.json({ galleries: rows });
@@ -87,14 +89,16 @@ router.post('/', requireAuth, requirePermission('gallery:create'), async (req, r
   if (typeof title !== 'string' || !title.trim() || title.trim().length > 120) {
     return res.status(400).json({ error: 'titre_invalide' });
   }
-  if (!VISIBILITIES.includes(visibility)) {
+  if (!GALLERY_VISIBILITIES.includes(visibility)) {
     return res.status(400).json({ error: 'visibilite_invalide' });
   }
   if (!UPLOAD_ACCESS.includes(uploadAccess)) {
     return res.status(400).json({ error: 'depot_invalide' });
   }
+  // Nouvelle galerie : en bas de l'ordre d'affichage
   const { rows } = await query(
-    `INSERT INTO galleries (title, owner_id, visibility, upload_access) VALUES ($1, $2, $3, $4)
+    `INSERT INTO galleries (title, owner_id, visibility, upload_access, sort_order)
+     VALUES ($1, $2, $3, $4, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM galleries))
      RETURNING id, title, visibility, upload_access AS "uploadAccess"`,
     [title.trim(), req.user.id, visibility, uploadAccess]
   );
@@ -160,7 +164,7 @@ router.patch('/:id', requireAuth, async (req, res) => {
   if (title !== undefined && (typeof title !== 'string' || !title.trim() || title.trim().length > 120)) {
     return res.status(400).json({ error: 'titre_invalide' });
   }
-  if (visibility !== undefined && !VISIBILITIES.includes(visibility)) {
+  if (visibility !== undefined && !GALLERY_VISIBILITIES.includes(visibility)) {
     return res.status(400).json({ error: 'visibilite_invalide' });
   }
   if (uploadAccess !== undefined && !UPLOAD_ACCESS.includes(uploadAccess)) {

@@ -333,6 +333,20 @@ td .thumb-btn { width: auto; }
 .result-list li > span:nth-child(2) { flex: 1; min-width: 0; }
 .result-rank { font-weight: 700; color: var(--accent); min-width: 1.5em; }
 
+/* Administration : tableau des galeries (ordre par glisser-déposer) */
+.drag-handle { cursor: grab; user-select: none; color: var(--muted, #888); width: 1.5em; text-align: center; }
+.gallery-hidden td { opacity: 0.5; }
+tr.dragging { opacity: 0.4; }
+/* Modifications non enregistrées : champs et ordre en rouge */
+.is-dirty { color: #d32f2f !important; border-color: #d32f2f !important; }
+table.order-dirty .drag-handle { color: #d32f2f; }
+/* Fenêtre modale (confirmations) */
+.modal-overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.5); display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 1000; }
+.modal-box { background: var(--surface); color: var(--text); border-radius: var(--radius); padding: 20px; width: 100%; max-width: 460px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3); }
+.modal-box h2 { margin-top: 0; }
+.modal-box ul { padding-left: 18px; }
+.modal-error { color: var(--accent); min-height: 1.2em; }
+
 /* Bannière d'accueil */
 .hero-inner { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
 .hero-inner h1 { margin: 0; }

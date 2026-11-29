@@ -3,7 +3,9 @@
    Chaque page appelle sa fonction selon l'attribut data-page du <body>. */
 
 const API = '/api';
-const VISIBILITIES = ['public', 'membres', 'concours', 'jury', 'admin'];
+const VISIBILITIES = ['public', 'membres', 'concours', 'jury', 'admin', 'personne'];
+// Garde de sortie de l'administration : renvoie true s'il reste des modifications non enregistrées
+let UNSAVED_GUARD = null;
 const UPLOAD_ACCESS_LABELS = {
   proprietaire: 'Propriétaire et gestionnaires seulement',
   membres: 'Tous les membres autorisés à déposer',
@@ -13,11 +15,19 @@ const METADATA_LABELS = {
   shutter: 'Vitesse', focal_length: 'Focale', date: 'Date',
 };
 const PERMISSIONS_ADMIN_TABS = {
-  users: 'user:manage', invites: 'invite:create', roles: 'role:manage',
+  users: 'user:manage', invites: 'invite:create', roles: 'role:manage', galleries: 'gallery:manage',
   visibility: 'role:manage', posts: 'post:manage', home: 'settings:manage', settings: 'settings:manage',
 };
 const ERRORS = {
   titre_invalide: 'Titre invalide.',
+  depot_invalide: 'Droit de dépôt invalide.',
+  ordre_invalide: "L'ordre d'affichage doit être un nombre entier.",
+  proprietaire_invalide: 'Propriétaire invalide.',
+  valeur_manquante: 'Aucune modification à enregistrer.',
+  galerie_de_concours: 'Une galerie de concours se supprime avec son concours.',
+  mot_de_passe_requis: 'Mot de passe requis pour supprimer.',
+  mot_de_passe_incorrect: 'Mot de passe incorrect : la galerie n\'a pas été supprimée.',
+  introuvable: 'Galerie introuvable.',
   hors_grille: 'Un module dépasse de la grille.',
   chevauchement: 'Ce module chevauche un autre module activé.',
   grille_trop_etroite: 'Des modules ne tiendraient plus dans la grille. Déplacez-les d’abord.',
@@ -405,32 +415,8 @@ async function refreshGalleries() {
 }
 
 async function pageGalleries() {
+  // La création de galerie se fait depuis l'onglet Galeries de l'administration
   await refreshGalleries();
-  if (!can(ME, 'gallery:create')) return;
-
-  const form = $('#gallery-form');
-  $('#btn-new-gallery').hidden = false;
-  $('#g-visibility').innerHTML = VISIBILITIES.map(v => `<option value="${v}">${v}</option>`).join('');
-  $('#g-upload').innerHTML = Object.entries(UPLOAD_ACCESS_LABELS)
-    .map(([v, label]) => `<option value="${v}">${esc(label)}</option>`).join('');
-  form.addEventListener('submit', async e => {
-    e.preventDefault();
-    try {
-      await api('/galleries', {
-        method: 'POST',
-        body: {
-          title: field(form, 'title').value,
-          visibility: field(form, 'visibility').value,
-          uploadAccess: field(form, 'uploadAccess').value,
-        },
-      });
-      form.reset();
-      say($('#gallery-msg'), 'Galerie créée.', true);
-      await refreshGalleries();
-    } catch (err) {
-      say($('#gallery-msg'), err.message);
-    }
-  });
 }
 
 const metaLines = meta => Object.entries(meta || {})
@@ -841,6 +827,14 @@ async function renderRanking(contestId) {
     <div class="card"><h2>Classement par le jury</h2>${table(ranking.byJury, 'jury')}</div>`;
 }
 
+// Fermer ou recharger la page avec des modifications non enregistrées : confirmation du navigateur
+window.addEventListener('beforeunload', e => {
+  if (UNSAVED_GUARD && UNSAVED_GUARD()) {
+    e.preventDefault();
+    e.returnValue = '';
+  }
+});
+
 // ---------- Administration ----------
 function adminTabs() {
   const allowed = Object.entries(PERMISSIONS_ADMIN_TABS).filter(([, code]) => can(ME, code)).map(([tab]) => tab);
@@ -855,12 +849,28 @@ function adminTabs() {
 }
 
 const TAB_LABELS = {
-  users: 'Utilisateurs', invites: 'Invitations', roles: 'Rôles et droits',
+  users: 'Utilisateurs', invites: 'Invitations', roles: 'Rôles et droits', galleries: 'Galeries',
   visibility: 'Visibilité', posts: 'Billets', home: 'Accueil', settings: 'Réglages',
 };
 const TAB_LOADERS = {};
 
 function openTab(tab) {
+  // Modifications non enregistrées sur l'onglet courant : demander avant de changer
+  if (UNSAVED_GUARD && UNSAVED_GUARD()) {
+    askModal({
+      title: 'Modifications non enregistrées',
+      text: '<p>Tu as des modifications non enregistrées. Si tu changes d\'onglet maintenant, elles seront perdues.</p>',
+      confirmLabel: 'Quitter sans enregistrer',
+      cancelLabel: 'Rester sur cette page',
+      danger: true,
+    }).then(leave => {
+      if (!leave) return;
+      UNSAVED_GUARD = null;
+      openTab(tab);
+    });
+    return;
+  }
+  UNSAVED_GUARD = null;
   document.querySelectorAll('[data-tab]').forEach(b => b.classList.toggle('secondary', b.dataset.tab !== tab));
   document.querySelectorAll('[data-panel]').forEach(p => { p.hidden = p.dataset.panel !== tab; });
   if (TAB_LOADERS[tab]) TAB_LOADERS[tab]().catch(err => {
@@ -1005,6 +1015,299 @@ TAB_LOADERS.invites = async () => {
     if (!confirm('Supprimer cette invitation ?')) return;
     await api(`/admin/invitations/${btn.dataset.delInvite}`, { method: 'DELETE' }).catch(() => {});
     TAB_LOADERS.invites();
+  }));
+};
+
+// ---------- Onglet Galeries (administration) ----------
+const GALLERY_VISIBILITY_LABELS = { public: 'Public', membres: 'Membres', concours: 'Concours', jury: 'Jury', admin: 'Admin', personne: 'Personne' };
+const GALLERY_UPLOAD_LABELS = { proprietaire: 'Propriétaire', membres: 'Tous les membres' };
+
+// Fenêtre modale. `text` est du HTML : échapper les données. onConfirm(password) peut être async ;
+// si elle lève une erreur, la fenêtre reste ouverte et affiche le message. Résout true si confirmée.
+function askModal({ title, text, confirmLabel, cancelLabel = 'Annuler', danger = false, password = false, onConfirm = null }) {
+  return new Promise(resolve => {
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay';
+    overlay.innerHTML = `
+      <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+        <h2 id="modal-title">${esc(title)}</h2>
+        <div class="modal-text">${text}</div>
+        ${password ? '<div class="field"><label>Ton mot de passe</label><input type="password" name="modal-password" autocomplete="current-password"></div>' : ''}
+        <p class="modal-error" role="alert"></p>
+        <p class="inline">
+          <button type="button" data-ok${danger ? ' class="danger"' : ''}>${esc(confirmLabel)}</button>
+          <button type="button" class="secondary" data-cancel>${esc(cancelLabel)}</button>
+        </p>
+      </div>`;
+    document.body.appendChild(overlay);
+    const pwInput = overlay.querySelector('[name="modal-password"]');
+    const okBtn = overlay.querySelector('[data-ok]');
+    const errEl = overlay.querySelector('.modal-error');
+    const onKey = e => { if (e.key === 'Escape') close(false); };
+    const close = result => {
+      document.removeEventListener('keydown', onKey);
+      overlay.remove();
+      resolve(result);
+    };
+    document.addEventListener('keydown', onKey);
+    overlay.querySelector('[data-cancel]').addEventListener('click', () => close(false));
+    okBtn.addEventListener('click', async () => {
+      if (!onConfirm) return close(true);
+      okBtn.disabled = true;
+      errEl.textContent = '';
+      try {
+        await onConfirm(pwInput ? pwInput.value : undefined);
+        close(true);
+      } catch (err) {
+        errEl.textContent = err.message;
+        okBtn.disabled = false;
+        if (pwInput) { pwInput.value = ''; pwInput.focus(); }
+      }
+    });
+    (pwInput || okBtn).focus();
+  });
+}
+
+// Pagination du tableau des galeries : taille de page mémorisée sur ce navigateur
+const GALLERY_PAGE_SIZES = [10, 20, 50, 100];
+let galleryPage = 1;
+let galleryPageSize = (() => {
+  try {
+    const v = Number(localStorage.getItem('admin-galleries-page-size'));
+    return GALLERY_PAGE_SIZES.includes(v) ? v : 10;
+  } catch (err) { return 10; }
+})();
+
+TAB_LOADERS.galleries = async (flash = null) => {
+  const { galleries: all, owners } = await api('/admin/galleries');
+  // Les galeries de concours se gèrent depuis le concours : elles ne sont pas listées ici
+  const galleries = all.filter(g => g.kind !== 'concours');
+  const panel = document.querySelector('[data-panel="galleries"]');
+  const byId = new Map(galleries.map(g => [g.id, g]));
+  const select = (name, labels, selected) => `<select name="${name}">${Object.entries(labels)
+    .map(([v, l]) => `<option value="${v}"${v === selected ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+  const ownerSelect = g => {
+    // Propriétaire désactivé : gardé dans la liste pour ne pas changer la galerie par erreur
+    const list = g.ownerId == null || owners.some(o => o.id === g.ownerId)
+      ? owners : [...owners, { id: g.ownerId, displayName: g.ownerName }];
+    return `<select name="ownerId"><option value=""${g.ownerId == null ? ' selected' : ''}>Club</option>${
+      list.map(o => `<option value="${o.id}"${o.id === g.ownerId ? ' selected' : ''}>${esc(o.displayName)}</option>`).join('')}</select>`;
+  };
+
+  panel.innerHTML = `
+    <p class="inline">
+      <button type="button" id="gal-save" disabled>Enregistrer</button>
+      <button type="button" class="secondary" id="gal-undo" disabled>Annuler les modifications</button>
+      <span id="galleries-msg" class="muted" role="status"></span>
+    </p>
+    ${can(ME, 'gallery:create') ? `
+    <p><button class="toggle" data-toggle="gal-new">+ Nouvelle galerie</button></p>
+    <section class="card" id="gal-new" hidden>
+      <h2>Nouvelle galerie</h2>
+      <form id="gal-form">
+        <div class="field"><label for="gal-g-title">Titre</label><input id="gal-g-title" name="title" maxlength="120" required></div>
+        <div class="field"><label for="gal-g-visibility">Visibilité</label><select id="gal-g-visibility" name="visibility">${
+          Object.entries(GALLERY_VISIBILITY_LABELS).map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('')}</select></div>
+        <div class="field"><label for="gal-g-upload">Qui peut déposer des photos</label><select id="gal-g-upload" name="uploadAccess">${
+          Object.entries(GALLERY_UPLOAD_LABELS).map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('')}</select></div>
+        <button type="submit">Créer la galerie</button>
+        <span id="gal-form-msg" class="muted" role="status"></span>
+      </form>
+    </section>` : ''}
+    ${galleries.length ? `<div class="table-wrap"><table>
+      <thead><tr><th></th><th>Nom</th><th>Visibilité</th><th>Qui peut déposer</th><th>Propriétaire</th><th>Photos</th><th></th></tr></thead>
+      <tbody>${galleries.map(g => `
+        <tr data-gallery="${g.id}"${g.visibility === 'personne' ? ' class="gallery-hidden"' : ''}>
+          <td class="drag-handle" title="Glisser pour changer l'ordre d'affichage">⋮⋮</td>
+          <td><input name="title" value="${esc(g.title)}"></td>
+          <td>${select('visibility', GALLERY_VISIBILITY_LABELS, g.visibility)}</td>
+          <td>${select('uploadAccess', GALLERY_UPLOAD_LABELS, g.uploadAccess)}</td>
+          <td>${ownerSelect(g)}</td>
+          <td>${g.photoCount}</td>
+          <td><button type="button" class="secondary" data-del-gallery="${g.id}">Supprimer</button></td>
+        </tr>`).join('')}
+      </tbody></table></div>` : '<p class="muted">Aucune galerie.</p>'}
+    <p class="inline pager">
+      <label>Lignes par page <select id="gal-size">${GALLERY_PAGE_SIZES.map(n =>
+        `<option value="${n}"${n === galleryPageSize ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
+      <span id="gal-range" class="muted"></span>
+      <button type="button" class="secondary" id="gal-first" aria-label="Première page">«</button>
+      <button type="button" class="secondary" id="gal-prev" aria-label="Page précédente">‹</button>
+      <span id="gal-page"></span>
+      <button type="button" class="secondary" id="gal-next" aria-label="Page suivante">›</button>
+      <button type="button" class="secondary" id="gal-last" aria-label="Dernière page">»</button>
+    </p>`;
+
+  const msg = $('#galleries-msg');
+  const saveBtn = $('#gal-save');
+  const undoBtn = $('#gal-undo');
+  if (flash) say(msg, flash.text, flash.ok);
+
+  // Valeurs enregistrées (référence pour repérer les modifications) et ordre enregistré
+  const saved = new Map(galleries.map(g => [g.id, {
+    title: g.title, visibility: g.visibility, uploadAccess: g.uploadAccess, ownerId: g.ownerId == null ? null : g.ownerId,
+  }]));
+  const rowEls = () => [...panel.querySelectorAll('tr[data-gallery]')];
+  const idOf = r => Number(r.dataset.gallery);
+  const orderKey = () => rowEls().map(idOf).join(',');
+  let savedOrder = orderKey();
+
+  // Affiche la page courante : toutes les lignes restent dans le DOM (l'ordre complet est conservé)
+  const renderPage = () => {
+    const rows = rowEls();
+    const pages = Math.max(1, Math.ceil(rows.length / galleryPageSize));
+    galleryPage = Math.min(Math.max(1, galleryPage), pages);
+    const start = (galleryPage - 1) * galleryPageSize;
+    rows.forEach((r, i) => { r.hidden = i < start || i >= start + galleryPageSize; });
+    $('#gal-range').textContent = rows.length
+      ? `${start + 1}–${Math.min(start + galleryPageSize, rows.length)} sur ${rows.length}`
+      : 'Aucune galerie';
+    $('#gal-page').textContent = `Page ${galleryPage} / ${pages}`;
+    $('#gal-first').disabled = galleryPage <= 1;
+    $('#gal-prev').disabled = galleryPage <= 1;
+    $('#gal-next').disabled = galleryPage >= pages;
+    $('#gal-last').disabled = galleryPage >= pages;
+  };
+  $('#gal-size').addEventListener('change', e => {
+    galleryPageSize = Number(e.target.value);
+    try { localStorage.setItem('admin-galleries-page-size', String(galleryPageSize)); } catch (err) { /* navigation privée : pas de mémorisation */ }
+    galleryPage = 1;
+    renderPage();
+  });
+  $('#gal-first').addEventListener('click', () => { galleryPage = 1; renderPage(); });
+  $('#gal-prev').addEventListener('click', () => { galleryPage -= 1; renderPage(); });
+  $('#gal-next').addEventListener('click', () => { galleryPage += 1; renderPage(); });
+  $('#gal-last').addEventListener('click', () => { galleryPage = Math.ceil(rowEls().length / galleryPageSize); renderPage(); });
+  renderPage();
+
+  const current = r => ({
+    title: r.querySelector('[name="title"]').value,
+    visibility: r.querySelector('[name="visibility"]').value,
+    uploadAccess: r.querySelector('[name="uploadAccess"]').value,
+    ownerId: r.querySelector('[name="ownerId"]').value === '' ? null : Number(r.querySelector('[name="ownerId"]').value),
+  });
+  const rowChanged = r => {
+    const ref = saved.get(idOf(r));
+    const cur = current(r);
+    return Object.keys(cur).some(k => cur[k] !== ref[k]);
+  };
+
+  // Champs modifiés en rouge, ordre modifié visible, boutons actifs seulement s'il y a quelque chose à enregistrer
+  const refresh = () => {
+    let dirty = orderKey() !== savedOrder;
+    rowEls().forEach(r => {
+      const ref = saved.get(idOf(r));
+      const cur = current(r);
+      Object.keys(cur).forEach(k => {
+        const changed = cur[k] !== ref[k];
+        r.querySelector(`[name="${k}"]`).classList.toggle('is-dirty', changed);
+        if (changed) dirty = true;
+      });
+    });
+    const table = panel.querySelector('table');
+    if (table) table.classList.toggle('order-dirty', orderKey() !== savedOrder);
+    saveBtn.disabled = !dirty;
+    undoBtn.disabled = !dirty;
+    return dirty;
+  };
+  UNSAVED_GUARD = () => refresh();
+
+  // Une galerie « personne » ne bouge qu'à l'enregistrement (rechargement du tableau)
+  panel.addEventListener('input', refresh);
+  panel.addEventListener('change', refresh);
+
+  // Glisser-déposer : l'ordre du tableau est l'ordre d'affichage. On ne déplace une ligne que dans son groupe.
+  const groupOf = r => (r.classList.contains('gallery-hidden') ? 'hidden' : 'shown');
+  let dragged = null;
+  panel.querySelectorAll('.drag-handle').forEach(handle => {
+    const row = handle.closest('tr');
+    handle.addEventListener('mousedown', () => { row.draggable = true; });
+    row.addEventListener('mouseup', () => { row.draggable = false; });
+    row.addEventListener('dragstart', e => {
+      dragged = row;
+      row.classList.add('dragging');
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', row.dataset.gallery);
+    });
+    row.addEventListener('dragover', e => {
+      if (!dragged || dragged === row || groupOf(dragged) !== groupOf(row)) return;
+      e.preventDefault();
+      const box = row.getBoundingClientRect();
+      row.parentNode.insertBefore(dragged, e.clientY > box.top + box.height / 2 ? row.nextSibling : row);
+    });
+    row.addEventListener('dragend', () => {
+      row.draggable = false;
+      row.classList.remove('dragging');
+      dragged = null;
+      refresh();
+      renderPage();
+    });
+  });
+
+  // Enregistrement global : modifications de lignes, puis ordre
+  saveBtn.addEventListener('click', async () => {
+    saveBtn.disabled = true;
+    try {
+      for (const r of rowEls().filter(rowChanged)) {
+        await api(`/admin/galleries/${idOf(r)}`, { method: 'PATCH', body: current(r) });
+        saved.set(idOf(r), current(r));
+      }
+      if (orderKey() !== savedOrder) {
+        await api('/admin/galleries/order', { method: 'PUT', body: { ids: rowEls().map(idOf) } });
+        savedOrder = orderKey();
+      }
+      TAB_LOADERS.galleries({ text: 'Modifications enregistrées.', ok: true });
+    } catch (err) {
+      // Les lignes déjà enregistrées restent enregistrées ; les autres gardent leurs modifications
+      say(msg, err.message);
+      refresh();
+    }
+  });
+  undoBtn.addEventListener('click', () => TAB_LOADERS.galleries({ text: 'Modifications annulées.', ok: true }));
+
+  // Création : refusée tant que le tableau a des modifications non enregistrées (le rechargement les effacerait)
+  const newForm = panel.querySelector('#gal-form');
+  if (newForm) {
+    newForm.addEventListener('submit', async e => {
+      e.preventDefault();
+      if (refresh()) return say(msg, 'Enregistre ou annule les modifications avant de créer une galerie.');
+      try {
+        await api('/galleries', {
+          method: 'POST',
+          body: {
+            title: newForm.elements.title.value,
+            visibility: newForm.elements.visibility.value,
+            uploadAccess: newForm.elements.uploadAccess.value,
+          },
+        });
+        TAB_LOADERS.galleries({ text: 'Galerie créée.', ok: true });
+      } catch (err) {
+        say(panel.querySelector('#gal-form-msg'), err.message);
+      }
+    });
+  }
+
+  // Suppression : demande d'abord de tout enregistrer, puis avertissement et mot de passe
+  panel.querySelectorAll('[data-del-gallery]').forEach(btn => btn.addEventListener('click', async () => {
+    if (refresh()) return say(msg, 'Enregistre ou annule les modifications avant de supprimer une galerie.');
+    const g = byId.get(Number(btn.dataset.delGallery));
+    const removed = await askModal({
+      title: 'Supprimer cette galerie ?',
+      text: `<p>La galerie <strong>${esc(g.title)}</strong> va être supprimée définitivement.</p>
+        <ul>
+          <li>${g.photoCount ? `Ses ${g.photoCount} photo(s) seront effacées de la base de données.` : 'Elle ne contient aucune photo.'}</li>
+          <li>Leurs fichiers seront effacés du serveur : RAW, aperçus, miniatures et JPEG complets.</li>
+          <li><strong>Cette action est irréversible.</strong></li>
+        </ul>`,
+      confirmLabel: 'Supprimer définitivement',
+      danger: true,
+      password: true,
+      onConfirm: async password => {
+        if (!password) throw new Error('Saisis ton mot de passe pour confirmer.');
+        await api(`/admin/galleries/${g.id}`, { method: 'DELETE', body: { password } });
+      },
+    });
+    if (removed) TAB_LOADERS.galleries({ text: 'Galerie supprimée.', ok: true });
   }));
 };
 
