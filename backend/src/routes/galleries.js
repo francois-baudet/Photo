@@ -310,10 +310,22 @@ router.post(
       }
       rawFor.set(key, raw);
     }
+    // Nombre maximum de photos par participant (concours, option) : photos déjà déposées + celles de cet envoi
+    const { rows: contestRows } = await query('SELECT max_photos FROM contests WHERE gallery_id = $1', [req.gallery.id]);
+    const limit = isContest && contestRows[0] ? contestRows[0].max_photos : null;
+    const ownCount = limit
+      ? (await query('SELECT COUNT(*)::int AS n FROM photos WHERE gallery_id = $1 AND owner_id = $2', [req.gallery.id, req.user.id])).rows[0].n
+      : 0;
+    const left = () => (limit ? limit - ownCount - imported.length : Infinity);
     for (const file of jpegs) {
       const key = stem(file);
       const rawFile = rawFor.get(key) || null;
       rawFor.delete(key); // un seul RAW par JPEG
+      if (left() <= 0) {
+        rejected.push({ name: file.originalname, error: 'quota_atteint' });
+        if (rawFile) rejected.push({ name: rawFile.originalname, error: 'quota_atteint' });
+        continue;
+      }
       try {
         imported.push(await photos.importPhoto({
           galleryId: req.gallery.id,

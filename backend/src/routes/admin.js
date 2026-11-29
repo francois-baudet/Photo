@@ -287,6 +287,23 @@ router.put('/settings/:key', requirePermission('settings:manage'), async (req, r
   res.json({ ok: true });
 });
 
+// ---------- Concours ----------
+// Liste des concours avec leurs paramètres, pour l'onglet Concours (permission contest:manage)
+router.get('/contests', requirePermission('contest:manage'), async (req, res) => {
+  await require('./contests').applySchedules();
+  const { rows } = await query(
+    `SELECT c.id, c.title, c.status, c.jury_count AS "juryCount",
+            c.max_photos AS "maxPhotos", c.opens_at AS "opensAt", c.closes_at AS "closesAt",
+            c.notes_visibility AS "notesVisibility", c.gallery_id AS "galleryId", g.kind AS "galleryKind",
+            (SELECT COUNT(*)::int FROM photos p WHERE p.gallery_id = c.gallery_id) AS "photoCount",
+            COALESCE((SELECT array_agg(m.user_id ORDER BY m.user_id) FROM contest_members m WHERE m.contest_id = c.id), '{}') AS "memberIds",
+            COALESCE((SELECT array_agg(j.user_id ORDER BY j.user_id) FROM contest_jurors j WHERE j.contest_id = c.id), '{}') AS "jurorIds"
+       FROM contests c LEFT JOIN galleries g ON g.id = c.gallery_id
+      ORDER BY c.created_at DESC`
+  );
+  res.json({ contests: rows });
+});
+
 // ---------- Galeries ----------
 // Une galerie de concours se gère depuis le concours : elle n'est pas supprimable ici (notes et concours).
 const UPLOAD_ACCESS = ['proprietaire', 'membres'];
@@ -304,7 +321,8 @@ router.get('/galleries', requirePermission('gallery:manage'), async (req, res) =
       ORDER BY (g.visibility = 'personne'), g.sort_order, g.created_at`
   );
   const { rows: owners } = await query(
-    'SELECT id, display_name AS "displayName" FROM users WHERE active ORDER BY display_name'
+    `SELECT u.id, u.display_name AS "displayName" FROM users u JOIN roles r ON r.id = u.role_id
+      WHERE u.active AND r.name <> 'webmaster' ORDER BY u.display_name`
   );
   res.json({ galleries: rows, owners });
 });

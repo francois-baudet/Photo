@@ -17,25 +17,6 @@
     <div id="list-view">
       <h1>Concours</h1>
       <section id="contest-list"></section>
-      <p><button class="toggle" id="btn-new-contest" data-toggle="new-contest" hidden>+ Nouveau concours</button></p>
-      <section class="card" id="new-contest" hidden>
-        <h2>Nouveau concours</h2>
-        <form id="contest-form">
-          <div class="field"><label for="c-title">Titre</label><input id="c-title" name="title" required></div>
-          <div class="field"><label for="c-jury">Nombre de jurés (0 à 20 ; 0 = seuls les membres notent)</label><input id="c-jury" name="juryCount" type="number" min="0" max="20" value="2" required></div>
-          <label class="check"><input type="checkbox" name="autoNotation"> Autoriser l’auto-notation</label>
-          <div class="field">
-            <label for="c-notes">Visibilité des notes</label>
-            <select id="c-notes" name="notesVisibility"><option value="fin">À la fin du concours</option><option value="pendant">Pendant le concours</option></select>
-          </div>
-          <h3>Membres invités</h3>
-          <div id="members-box"></div>
-          <h3>Jurés</h3>
-          <div id="jurors-box"></div>
-          <p><button type="submit">Créer le concours</button></p>
-          <p id="contest-msg" class="muted" role="status"></p>
-        </form>
-      </section>
     </div>
     <div id="detail-view" hidden>
       <p><a href="/pages/concours.html">← Concours</a></p>

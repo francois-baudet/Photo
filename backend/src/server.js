@@ -22,6 +22,8 @@ app.use((err, req, res, next) => {
 ensureStorage()
   .then(() => {
     app.listen(config.port, () => {
+      // Ouverture et clôture automatiques des concours : vérifiées chaque minute
+      setInterval(() => require('./routes/contests').applySchedules().catch(err => console.error(err)), 60 * 1000);
       console.log(`API du club photo en écoute sur le port ${config.port}`);
     });
   })
