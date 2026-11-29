@@ -120,9 +120,9 @@ function checkParams(type, input) {
     }
     case 'resultats': {
       const err = nombre(1, 10, 3); if (err) return err;
-      const classement = p.classement === undefined ? 'membres' : p.classement;
-      if (classement !== 'membres' && classement !== 'jury') return { error: 'classement_invalide' };
-      out.classement = classement;
+      // Résultats par le jury uniquement (les membres ne notent plus)
+      if (p.classement !== undefined && p.classement !== 'jury') return { error: 'classement_invalide' };
+      out.classement = 'jury';
       if (p.concoursId !== undefined && p.concoursId !== null && !isInt(p.concoursId, 1, 2147483647)) {
         return { error: 'concours_invalide' };
       }
@@ -227,11 +227,11 @@ async function moduleData(m, user) {
         GROUP BY p.id, u.display_name
         ORDER BY average DESC, p.id
         LIMIT $3`,
-      [contest.id, m.params.classement === 'jury' ? 'jury' : 'membre', m.params.nombre || 3]
+      [contest.id, 'jury', m.params.nombre || 3]
     );
     return {
       contest: { id: contest.id, title: contest.title },
-      classement: m.params.classement,
+      classement: 'jury',
       ranking: rows.map((r, i) => ({ rank: i + 1, ...r })),
     };
   }

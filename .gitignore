@@ -4,3 +4,5 @@ storage/raw/*
 storage/previews/*
 storage/thumbs/*
 !storage/*/.gitkeep
+storage/full/*
+backups/
