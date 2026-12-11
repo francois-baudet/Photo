@@ -221,7 +221,8 @@ function checkHero(body, current) {
 
 // ---------- Modules : réglages ----------
 
-// Liens : une liste { titre, url, description }, adresses http(s) seulement
+// Liens : une liste { titre, url, description, image? }. Adresse http(s) ou chemin du site
+// (ex. un PDF du gestionnaire de fichiers) ; image : logo facultatif, même règle.
 function checkLinks(items) {
   if (!Array.isArray(items) || items.length > MAX_LINKS) return { error: 'liens_invalides' };
   const out = [];
@@ -229,14 +230,17 @@ function checkLinks(items) {
     if (!it || typeof it !== 'object' || typeof it.titre !== 'string' || !it.titre.trim() || it.titre.length > 80) {
       return { error: 'liens_invalides' };
     }
-    if (typeof it.url !== 'string' || it.url.length > 300) return { error: 'lien_url_invalide' };
-    let parsed;
-    try { parsed = new URL(it.url); } catch { return { error: 'lien_url_invalide' }; }
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return { error: 'lien_url_invalide' };
+    const url = checkUrl(it.url);
+    if (!url) return { error: 'lien_url_invalide' };
+    let image = '';
+    if (it.image) {
+      image = checkUrl(it.image);
+      if (!image) return { error: 'lien_image_invalide' };
+    }
     if (it.description !== undefined && (typeof it.description !== 'string' || it.description.length > 200)) {
       return { error: 'liens_invalides' };
     }
-    out.push({ titre: it.titre.trim(), url: parsed.href, description: (it.description || '').trim() });
+    out.push({ titre: it.titre.trim(), url, description: (it.description || '').trim(), ...(image ? { image } : {}) });
   }
   return { items: out };
 }
@@ -267,8 +271,11 @@ function checkParams(type, input) {
 
     switch (type) {
       case 'calendrier':
-        out.nombre = r.int('nombre', 1, 10, 5, 'nombre_invalide');
+        out.nombre = r.int('nombre', 1, 20, 5, 'nombre_invalide');
         out.grille = r.bool('grille', true, 'grille_invalide');
+        // Ancien réglage « grille » décoché = liste seule
+        out.affichage = r.oneOf('affichage', ['mois_liste', 'liste', 'mois'], out.grille ? 'mois_liste' : 'liste', 'affichage_invalide');
+        out.agenda = r.bool('agenda', true, 'agenda_invalide');
         break;
       case 'carrousel':
         out.nombre = r.int('nombre', 1, 30, 8, 'nombre_invalide');
@@ -281,17 +288,23 @@ function checkParams(type, input) {
         out.legende = r.bool('legende', true, 'legende_invalide');
         out.auto = r.bool('auto', true, 'defilement_invalide');
         out.navigation = r.bool('navigation', true, 'navigation_invalide');
+        out.points = r.bool('points', true, 'points_invalides');
+        out.progression = r.bool('progression', true, 'progression_invalide');
+        out.pleinEcran = r.bool('pleinEcran', true, 'plein_ecran_invalide');
         break;
       case 'billets':
         out.nombre = r.int('nombre', 1, 10, 3, 'nombre_invalide');
         out.extrait = r.int('extrait', 0, 2000, 0, 'extrait_invalide');
         out.colonnes = r.int('colonnes', 1, 3, 1, 'colonnes_module_invalides');
         out.auteur = r.bool('auteur', true, 'auteur_invalide');
+        out.affichage = r.oneOf('affichage', ['liste', 'cartes', 'chronologie'], 'liste', 'affichage_invalide');
+        out.lireSuite = r.bool('lireSuite', true, 'lire_suite_invalide');
         break;
       case 'billet':
         out.postId = r.id('postId', 'billet_invalide'); // null : le dernier billet publié
         out.extrait = r.int('extrait', 0, 2000, 0, 'extrait_invalide');
         out.auteur = r.bool('auteur', true, 'auteur_invalide');
+        out.lireSuite = r.bool('lireSuite', true, 'lire_suite_invalide');
         break;
       case 'texte':
         if (p.contenu !== undefined && (typeof p.contenu !== 'string' || p.contenu.length > 5000)) {
@@ -299,12 +312,17 @@ function checkParams(type, input) {
         }
         out.contenu = p.contenu || '';
         out.taille = r.oneOf('taille', ['petit', 'normal', 'grand', 'citation'], 'normal', 'taille_texte_invalide');
+        out.miseEnForme = r.bool('miseEnForme', true, 'mise_en_forme_invalide');
+        out.colonnes = r.int('colonnes', 1, 3, 1, 'colonnes_module_invalides');
+        out.lettrine = r.bool('lettrine', false, 'lettrine_invalide');
+        out.auteurCitation = r.str('auteurCitation', 120, 'auteur_citation_invalide');
         break;
       case 'liens': {
         const { items, error } = checkLinks(p.items === undefined ? [] : p.items);
         if (error) return { error };
         out.items = items;
-        out.affichage = r.oneOf('affichage', ['liste', 'boutons', 'cartes'], 'liste', 'affichage_invalide');
+        out.affichage = r.oneOf('affichage', ['liste', 'boutons', 'cartes', 'logos'], 'liste', 'affichage_invalide');
+        out.nouvelOnglet = r.bool('nouvelOnglet', true, 'onglet_invalide');
         break;
       }
       case 'resultats':
@@ -315,6 +333,7 @@ function checkParams(type, input) {
         out.concoursId = r.id('concoursId', 'concours_invalide'); // null : le dernier concours clos
         out.vignettes = r.bool('vignettes', false, 'vignettes_invalides');
         out.podium = r.bool('podium', false, 'podium_invalide');
+        out.notes = r.bool('notes', true, 'notes_invalides');
         break;
       case 'photo':
         out.choix = r.oneOf('choix', ['recente', 'aleatoire', 'premiere', 'photo'], 'recente', 'choix_invalide');
@@ -449,6 +468,9 @@ function checkParams(type, input) {
         out.legende = r.bool('legende', true, 'legende_invalide');
         out.auto = r.bool('auto', true, 'defilement_invalide');
         out.navigation = r.bool('navigation', true, 'navigation_invalide');
+        out.points = r.bool('points', true, 'points_invalides');
+        out.progression = r.bool('progression', true, 'progression_invalide');
+        out.pleinEcran = r.bool('pleinEcran', true, 'plein_ecran_invalide');
         break;
       case 'activite':
         out.nombre = r.int('nombre', 1, 15, 6, 'nombre_invalide');
@@ -509,8 +531,8 @@ async function moduleData(m, user) {
     const { rows } = await query(
       `SELECT id, title, starts_at AS "startsAt", ends_at AS "endsAt", location
          FROM events
-        WHERE starts_at >= date_trunc('month', now()) AND starts_at < now() + interval '6 months'
-        ORDER BY starts_at LIMIT 200`
+        WHERE starts_at >= date_trunc('month', now()) - interval '1 month' AND starts_at < now() + interval '12 months'
+        ORDER BY starts_at LIMIT 500`
     );
     return { ...data, events: rows };
   }

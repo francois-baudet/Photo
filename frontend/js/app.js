@@ -129,7 +129,7 @@ const METADATA_LABELS = {
 };
 const PERMISSIONS_ADMIN_TABS = {
   users: 'user:manage', roles: 'role:manage', galleries: 'gallery:manage', contests: 'contest:manage',
-  visibility: 'role:manage', posts: 'post:manage', home: 'settings:manage',
+  visibility: 'role:manage', posts: 'post:manage', home: 'settings:manage', files: 'file:manage',
 };
 const ERRORS = {
   titre_invalide: 'Titre invalide.',
@@ -169,7 +169,7 @@ const ERRORS = {
   fin_invalide: 'Date de fin invalide (après le début).',
   lieu_invalide: 'Lieu invalide (120 caractères maximum).',
   liens_invalides: 'Liste de liens invalide (20 liens maximum, titre obligatoire).',
-  lien_url_invalide: 'Adresse de lien invalide : elle doit commencer par http:// ou https://.',
+  lien_url_invalide: 'Adresse de lien invalide : https://… ou chemin du site commençant par /.',
   classement_invalide: 'Classement invalide.',
   concours_invalide: 'Concours invalide.',
   titre_banniere_invalide: 'Titre de la bannière invalide (80 caractères maximum).',
@@ -217,6 +217,7 @@ const ERRORS = {
   video_invalide: 'Adresse de vidéo non reconnue : lien YouTube, Vimeo ou Dailymotion.',
   format_invalide: 'Format invalide.',
   legende_texte_invalide: 'Légende invalide (200 caractères maximum).',
+  lien_image_invalide: 'Logo invalide : adresse https://… ou /api/files/….',
   coordonnees_invalides: 'Coordonnées invalides : deux nombres, latitude puis longitude (ex. 43.6463, 0.5857).',
   zoom_invalide: 'Zoom invalide (3 à 19).',
   adresse_invalide: 'Adresse invalide (300 caractères maximum).',
@@ -229,6 +230,9 @@ const ERRORS = {
   faq_invalide: 'Questions invalides : 30 au maximum, une question par ligne avant le « | ».',
   forme_invalide: 'Forme invalide.',
   ordre_photographes_invalide: 'Ordre invalide.',
+  aucun_fichier_accepte: 'Aucun fichier accepté : formats autorisés images, PDF, documents, vidéos, sons et ZIP.',
+  nom_invalide: 'Nom de fichier invalide.',
+  pas_dans_la_corbeille: 'Mettez d’abord le fichier à la corbeille.',
   visibilite_invalide: 'Visibilité invalide.',
   identifiants_invalides: 'Identifiant ou mot de passe incorrect.',
   identifiant_ou_mot_de_passe_manquant: 'Renseignez l’identifiant et le mot de passe.',
@@ -460,6 +464,7 @@ async function pageHome() {
   // Vignettes inaccessibles pour ce visiteur : on les retire plutôt que d'afficher une image cassée
   $('#home-grid').querySelectorAll('img').forEach(img => img.addEventListener('error', () => img.remove()));
   setupCarousels();
+  setupCalendars();
   setupHomeEffects();
   setupCountdowns();
 }
@@ -498,54 +503,88 @@ function moduleHTML(m) {
   const head = (P.titre && m.type !== 'titre' ? `<h2 class="hm-title">${esc(P.titre)}</h2>` : '')
     + (P.chapo && m.type !== 'titre' ? `<p class="hm-chapo">${esc(P.chapo)}</p>` : '');
   const empty = text => `${head}<p class="muted">${text}</p>`;
-  const post = p => `
-    <h3>${esc(p.title)}</h3>
-    <div class="hm-post-body">${esc(excerpt(p.body, P.extrait))}</div>
-    ${P.auteur === false ? '' : `<p class="muted hm-meta">${esc(p.author)}${p.publishedAt ? ' · ' + fmtDate(p.publishedAt) : ''}</p>`}`;
+  // Billet : date en pastille, texte mis en forme, « Lire la suite » qui déplie le texte complet
+  const post = p => {
+    const short = excerpt(p.body, P.extrait);
+    const cut = short !== (p.body || '');
+    const d = p.publishedAt ? new Date(p.publishedAt) : null;
+    return `<article class="hm-post">
+      ${d ? `<time class="hm-date" datetime="${esc(p.publishedAt)}"><b>${d.getDate()}</b>${esc(d.toLocaleDateString('fr-FR', { month: 'short' }).replace('.', ''))}</time>` : ''}
+      <div class="hm-post-main">
+        <h3>${esc(p.title)}</h3>
+        <div class="hm-post-body hm-rich">${richText(cut ? short : p.body)}</div>
+        ${cut && P.lireSuite !== false ? `<div class="hm-post-full hm-rich" hidden>${richText(p.body)}</div>
+          <button type="button" class="hm-more" data-more>Lire la suite</button>` : ''}
+        ${P.auteur === false ? '' : `<p class="muted hm-meta">${esc(p.author)}${d ? ` · ${relTime(p.publishedAt)}` : ''}</p>`}
+      </div>
+    </article>`;
+  };
   switch (m.type) {
     case 'titre':
       return `<div class="hm-section">
         <h2 class="hm-section-title${P.trait === false ? '' : ' with-slash'}">${esc(P.titre || '')}</h2>
         ${P.chapo ? `<p class="hm-chapo">${esc(P.chapo)}</p>` : ''}</div>`;
     case 'calendrier':
-      return head + calendarHTML(D.events || [], P.nombre || 5, P.grille !== false);
+      return head + calendarHTML(D.events || [], P);
     case 'carrousel':
       return head + carouselHTML(m);
     case 'billet':
-      return D.post ? head + `<article class="hm-post">${post(D.post)}</article>` : empty('Pas encore de billet.');
+      return D.post ? head + `<div class="hm-posts">${post(D.post)}</div>` : empty('Pas encore de billet.');
     case 'billets':
       return (D.posts || []).length
-        ? head + `<div class="hm-posts" style="--pcols:${P.colonnes || 1}">${D.posts.map(p => `<article class="hm-post">${post(p)}</article>`).join('')}</div>`
+        ? head + `<div class="hm-posts is-${P.affichage || 'liste'}" style="--pcols:${P.affichage === 'chronologie' ? 1 : P.colonnes || 1}">${D.posts.map(post).join('')}</div>`
         : empty('Pas encore de billet.');
-    case 'texte':
-      return head + (P.taille === 'citation'
-        ? `<blockquote class="hm-quote">${esc(P.contenu || '')}</blockquote>`
-        : `<div class="hm-text hm-text-${P.taille || 'normal'}">${esc(P.contenu || '')}</div>`);
+    case 'texte': {
+      const body = P.miseEnForme === false ? `<p>${esc(P.contenu || '')}</p>` : richText(P.contenu || '');
+      if (P.taille === 'citation') {
+        return head + `<blockquote class="hm-quote"><div class="hm-rich">${body}</div>${P.auteurCitation ? `<cite>— ${esc(P.auteurCitation)}</cite>` : ''}</blockquote>`;
+      }
+      return head + `<div class="hm-text hm-rich hm-text-${P.taille || 'normal'}${P.lettrine ? ' has-dropcap' : ''}" style="--tcols:${P.colonnes || 1}">${body}</div>`;
+    }
     case 'liens': {
       const items = P.items || [];
       if (!items.length) return empty('Aucun lien pour le moment.');
-      const a = i => `href="${esc(i.url)}" target="_blank" rel="noopener"`;
+      const a = i => `href="${esc(i.url)}"${P.nouvelOnglet !== false && /^https?:/.test(i.url) ? ' target="_blank" rel="noopener"' : ''}`;
+      const host = i => (/^https?:/.test(i.url) ? new URL(i.url).hostname.replace(/^www\./, '') : 'sur ce site');
+      const logo = (i, cls) => (i.image
+        ? `<span class="${cls}"><img src="${esc(i.image)}" alt="" loading="lazy"></span>`
+        : `<span class="${cls} is-initial">${esc(i.titre.charAt(0).toUpperCase())}</span>`);
       if (P.affichage === 'boutons') {
         return head + `<div class="hm-link-buttons">${items.map(i => `<a class="hm-pill" ${a(i)} title="${esc(i.description || '')}">${esc(i.titre)}</a>`).join('')}</div>`;
       }
+      if (P.affichage === 'logos') {
+        return head + `<div class="hm-logos">${items.map(i => `
+          <a class="hm-logo" ${a(i)} title="${esc(i.description || i.titre)}">${logo(i, 'hm-logo-img')}<span>${esc(i.titre)}</span></a>`).join('')}</div>`;
+      }
       if (P.affichage === 'cartes') {
         return head + `<div class="hm-link-cards">${items.map(i => `
-          <a class="hm-link-card" ${a(i)}><strong>${esc(i.titre)}</strong>${i.description ? `<span>${esc(i.description)}</span>` : ''}<em>${esc(new URL(i.url).hostname.replace(/^www\./, ''))} ↗</em></a>`).join('')}</div>`;
+          <a class="hm-link-card" ${a(i)}>${logo(i, 'hm-link-logo')}<strong>${esc(i.titre)}</strong>${i.description ? `<span>${esc(i.description)}</span>` : ''}<em>${esc(host(i))} ↗</em></a>`).join('')}</div>`;
       }
-      return head + `<ul class="link-list">${items.map(i => `
-        <li><a ${a(i)}>${esc(i.titre)}</a>${i.description ? `<span class="muted"> · ${esc(i.description)}</span>` : ''}</li>`).join('')}</ul>`;
+      return head + `<ul class="hm-link-list">${items.map(i => `
+        <li><a ${a(i)}>${logo(i, 'hm-link-dot')}<span><strong>${esc(i.titre)}</strong>${i.description ? `<small class="muted">${esc(i.description)}</small>` : ''}</span><em aria-hidden="true">↗</em></a></li>`).join('')}</ul>`;
     }
     case 'resultats': {
       if (!D.contest) return empty('Aucun concours clôturé pour le moment.');
-      const thumb = p => (P.vignettes ? `<img class="result-thumb" src="${p.thumbUrl}" alt="" loading="lazy">` : '');
-      return head + `
-        <p class="muted"><a href="/pages/concours.html?id=${D.contest.id}">${esc(D.contest.title)}</a> · classement du jury</p>
-        ${D.ranking.length
-          ? `<ol class="result-list${P.podium ? ' is-podium' : ''}">${D.ranking.map(p => `
-              <li class="rank-${p.rank}"><span class="result-rank">${p.rank}</span>${thumb(p)}
-                <span>${esc(p.title || 'Sans titre')} <small class="muted">${esc(p.author)}</small></span>
-                <strong>${p.average}</strong></li>`).join('')}</ol>`
-          : '<p class="muted">Aucune note pour ce concours.</p>'}`;
+      const ranking = D.ranking || [];
+      const intro = `<p class="muted hm-meta"><a href="/pages/concours.html?id=${D.contest.id}">${esc(D.contest.title)}</a> · classement du jury</p>`;
+      if (!ranking.length) return head + intro + '<p class="muted">Aucune note pour ce concours.</p>';
+      const bar = p => (P.notes === false ? '' : `<span class="result-bar" aria-hidden="true"><i style="width:${Math.min(100, (p.average / 20) * 100)}%"></i></span>`);
+      const thumb = (p, cls = 'result-thumb') => (P.vignettes ? `<img class="${cls}" src="${p.thumbUrl}" alt="" loading="lazy">` : '');
+      const row = p => `
+        <li class="rank-${p.rank}"><span class="result-rank">${p.rank}</span>${thumb(p)}
+          <span class="result-who">${esc(p.title || 'Sans titre')} <small class="muted">${esc(p.author)}</small>${bar(p)}</span>
+          <strong class="result-score">${p.average}<small>/20</small></strong></li>`;
+      if (!P.podium) return head + intro + `<ol class="result-list">${ranking.map(row).join('')}</ol>`;
+      // Podium : 2e, 1er, 3e côte à côte, puis la suite du classement
+      const top = [1, 0, 2].map(i => ranking[i]).filter(Boolean);
+      return head + intro + `<div class="podium">${top.map(p => `
+          <div class="podium-step step-${p.rank}">
+            ${P.vignettes ? thumb(p, 'podium-thumb') : `<span class="podium-medal">${['🥇', '🥈', '🥉'][p.rank - 1]}</span>`}
+            <strong>${esc(p.title || 'Sans titre')}</strong><small class="muted">${esc(p.author)}</small>
+            <span class="podium-score">${p.average}</span>
+            <div class="podium-block">${p.rank}</div>
+          </div>`).join('')}</div>
+        ${ranking.length > 3 ? `<ol class="result-list" start="4">${ranking.slice(3).map(row).join('')}</ol>` : ''}`;
     }
     case 'photo': {
       const p = D.photo;
@@ -681,36 +720,171 @@ function moduleHTML(m) {
   }
 }
 
-// Mois courant en grille (semaine du lundi) et prochains évènements
-function calendarHTML(events, nombre, grille = true) {
+// Texte mis en forme simplement : **gras**, *italique*, [lien](adresse), ## intertitre, - liste,
+// 1. liste numérotée, > citation. Tout est échappé avant : aucun HTML saisi n'est interprété.
+function richText(src) {
+  const inline = t => esc(t)
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/(^|[^*\w])\*(?![\s*])(.+?)\*(?!\w)/g, '$1<em>$2</em>')
+    .replace(/\[([^\]]+)\]\(((?:https?:\/\/|\/(?!\/))[^\s)]+)\)/g,
+      (m, label, url) => `<a href="${url}"${/^https?:/.test(url) ? ' target="_blank" rel="noopener"' : ''}>${label}</a>`);
+  const out = [];
+  let para = [];
+  let list = null;
+  const flush = () => {
+    if (para.length) out.push(`<p>${para.map(inline).join('<br>')}</p>`);
+    para = [];
+    if (list) out.push(`<${list.tag}>${list.items.map(i => `<li>${inline(i)}</li>`).join('')}</${list.tag}>`);
+    list = null;
+  };
+  String(src || '').split('\n').forEach(raw => {
+    const line = raw.trim();
+    let mt;
+    if (!line) return flush();
+    if ((mt = line.match(/^(#{2,3})\s+(.*)$/))) { flush(); out.push(`<h${mt[1].length + 1}>${inline(mt[2])}</h${mt[1].length + 1}>`); return; }
+    if ((mt = line.match(/^>\s?(.*)$/))) { flush(); out.push(`<blockquote>${inline(mt[1])}</blockquote>`); return; }
+    if ((mt = line.match(/^(?:[-•]|\*(?=\s))\s+(.*)$/)) || (mt = line.match(/^\d+[.)]\s+(.*)$/))) {
+      const tag = /^\d/.test(line) ? 'ol' : 'ul';
+      if (para.length || (list && list.tag !== tag)) flush();
+      if (!list) list = { tag, items: [] };
+      list.items.push(mt[1]);
+      return;
+    }
+    if (list) flush();
+    para.push(line);
+  });
+  flush();
+  return out.join('');
+}
+
+// « Lire la suite » des billets (un seul écouteur pour toute la page)
+document.addEventListener('click', e => {
+  const btn = e.target.closest('[data-more]');
+  if (!btn) return;
+  const main = btn.closest('.hm-post-main');
+  const open = main.querySelector('.hm-post-full').hidden;
+  main.querySelector('.hm-post-full').hidden = !open;
+  main.querySelector('.hm-post-body').hidden = open;
+  btn.textContent = open ? 'Réduire' : 'Lire la suite';
+});
+
+// Calendrier : mois navigable, jours à évènements cliquables, prochains évènements, ajout à l'agenda (.ics)
+const CAL_REGISTRY = [];
+function calendarHTML(events, P = {}) {
+  const idx = CAL_REGISTRY.push({ events, P }) - 1;
   const now = new Date();
-  const year = now.getFullYear();
-  const month = now.getMonth();
-  const daysInMonth = new Date(year, month + 1, 0).getDate();
-  const offset = (new Date(year, month, 1).getDay() + 6) % 7;
-  const eventDays = new Set(events
-    .map(e => new Date(e.startsAt))
-    .filter(d => d.getFullYear() === year && d.getMonth() === month)
-    .map(d => d.getDate()));
+  const aff = P.affichage || (P.grille === false ? 'liste' : 'mois_liste');
+  return `<div class="hm-cal is-${aff}" data-cal="${idx}" data-y="${now.getFullYear()}" data-m="${now.getMonth()}">
+    ${aff === 'liste' ? '' : `<div class="cal-head">
+        <button type="button" class="cal-nav" data-cal-nav="-1" aria-label="Mois précédent">‹</button>
+        <strong class="cal-month" aria-live="polite"></strong>
+        <button type="button" class="cal-nav" data-cal-nav="1" aria-label="Mois suivant">›</button>
+      </div>
+      <div class="cal-grid"></div>`}
+    ${aff === 'mois' ? '' : '<div class="cal-agenda"></div>'}
+  </div>`;
+}
 
-  const cells = ['L', 'M', 'M', 'J', 'V', 'S', 'D'].map(d => `<span class="cal-weekday">${d}</span>`).join('')
-    + '<span></span>'.repeat(offset)
-    + Array.from({ length: daysInMonth }, (_, i) => {
+const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+const fmtTime = d => new Date(d).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+
+function renderCalendar(root) {
+  const { events, P } = CAL_REGISTRY[root.dataset.cal];
+  const y = Number(root.dataset.y);
+  const mo = Number(root.dataset.m);
+  const sel = root.dataset.day ? Number(root.dataset.day) : null;
+  const now = new Date();
+  const grid = root.querySelector('.cal-grid');
+  if (grid) {
+    const first = new Date(y, mo, 1);
+    root.querySelector('.cal-month').textContent = first.toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
+    const inMonth = events.filter(e => { const d = new Date(e.startsAt); return d.getFullYear() === y && d.getMonth() === mo; });
+    const days = new Map();
+    inMonth.forEach(e => { const k = new Date(e.startsAt).getDate(); days.set(k, (days.get(k) || 0) + 1); });
+    const offset = (first.getDay() + 6) % 7;
+    const count = new Date(y, mo + 1, 0).getDate();
+    grid.innerHTML = ['L', 'M', 'M', 'J', 'V', 'S', 'D'].map(d => `<span class="cal-weekday">${d}</span>`).join('')
+      + '<span></span>'.repeat(offset)
+      + Array.from({ length: count }, (_, i) => {
         const day = i + 1;
-        const classes = ['cal-cell', day === now.getDate() ? 'cal-today' : '', eventDays.has(day) ? 'cal-event' : ''];
-        return `<span class="${classes.filter(Boolean).join(' ')}">${day}</span>`;
+        const date = new Date(y, mo, day);
+        const cls = ['cal-cell', sameDay(date, now) ? 'cal-today' : '', days.has(day) ? 'cal-event' : '',
+          sel === day ? 'is-selected' : '', date < new Date(now.getFullYear(), now.getMonth(), now.getDate()) ? 'is-past' : ''].filter(Boolean).join(' ');
+        return days.has(day)
+          ? `<button type="button" class="${cls}" data-day="${day}" title="${days.get(day)} évènement(s)">${day}</button>`
+          : `<span class="${cls}">${day}</span>`;
       }).join('');
+    // Navigation limitée aux mois pour lesquels on a les évènements (mois précédent à un an)
+    const index = (y - now.getFullYear()) * 12 + mo - now.getMonth();
+    root.querySelector('[data-cal-nav="-1"]').disabled = index <= -1;
+    root.querySelector('[data-cal-nav="1"]').disabled = index >= 11;
+  }
+  const agenda = root.querySelector('.cal-agenda');
+  if (!agenda) return;
+  let list;
+  let title = '';
+  if (sel) {
+    list = events.filter(e => sameDay(new Date(e.startsAt), new Date(y, mo, sel)));
+    title = `<p class="cal-agenda-title">${esc(new Date(y, mo, sel).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }))}
+      <button type="button" class="cal-all" data-cal-all>Tous les évènements</button></p>`;
+  } else {
+    list = events.filter(e => new Date(e.endsAt || e.startsAt) >= now).slice(0, P.nombre || 5);
+  }
+  agenda.innerHTML = title + (list.length
+    ? `<ul class="cal-list">${list.map(e => {
+        const d = new Date(e.startsAt);
+        const hours = `${fmtTime(e.startsAt)}${e.endsAt && sameDay(d, new Date(e.endsAt)) ? `–${fmtTime(e.endsAt)}` : ''}`;
+        return `<li class="cal-item">
+          <time class="hm-date" datetime="${esc(e.startsAt)}"><b>${d.getDate()}</b>${esc(d.toLocaleDateString('fr-FR', { month: 'short' }).replace('.', ''))}</time>
+          <div><strong>${esc(e.title)}</strong>
+            <small class="muted">${esc(d.toLocaleDateString('fr-FR', { weekday: 'long' }))} · ${hours}${e.location ? ` · ${esc(e.location)}` : ''}</small></div>
+          ${P.agenda === false ? '' : `<button type="button" class="cal-ics" data-ics="${events.indexOf(e)}" title="Ajouter à mon agenda" aria-label="Ajouter « ${esc(e.title)} » à mon agenda">＋</button>`}
+        </li>`;
+      }).join('')}</ul>`
+    : `<p class="muted">${sel ? 'Aucun évènement ce jour-là.' : 'Aucun évènement à venir.'}</p>`);
+}
 
-  const upcoming = events
-    .filter(e => new Date(e.endsAt || e.startsAt) >= now)
-    .slice(0, nombre);
-  const list = upcoming.length
-    ? `<ul class="cal-list">${upcoming.map(e => `<li><strong>${fmtDateTime(e.startsAt)}</strong> ${esc(e.title)}${
-        e.location ? ` <span class="muted">· ${esc(e.location)}</span>` : ''}</li>`).join('')}</ul>`
-    : '<p class="muted">Aucun évènement à venir.</p>';
-  if (!grille) return list;
-  const monthName = now.toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
-  return `<p class="muted">${esc(monthName)}</p><div class="cal-grid">${cells}</div>${list}`;
+// Fichier .ics pour ajouter un évènement à son agenda (téléphone, Outlook, Google Agenda…)
+function downloadIcs(ev) {
+  const f = d => new Date(d).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+  const end = ev.endsAt || new Date(new Date(ev.startsAt).getTime() + 2 * 3600e3).toISOString();
+  const txt = v => String(v || '').replace(/([,;\\])/g, '\\$1').replace(/\n/g, '\\n');
+  const ics = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//ASCG Photo//FR', 'BEGIN:VEVENT',
+    `UID:evenement-${ev.id}@${location.hostname}`, `DTSTAMP:${f(new Date())}`, `DTSTART:${f(ev.startsAt)}`, `DTEND:${f(end)}`,
+    `SUMMARY:${txt(ev.title)}`, ev.location ? `LOCATION:${txt(ev.location)}` : null, 'END:VEVENT', 'END:VCALENDAR']
+    .filter(Boolean).join('\r\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([ics], { type: 'text/calendar;charset=utf-8' }));
+  a.download = `${(ev.title || 'evenement').replace(/[^\w\u00C0-\u017F -]+/g, '').trim() || 'evenement'}.ics`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+function setupCalendars() {
+  document.querySelectorAll('[data-cal]').forEach(root => {
+    renderCalendar(root);
+    root.addEventListener('click', e => {
+      const nav = e.target.closest('[data-cal-nav]');
+      const day = e.target.closest('[data-day]');
+      const ics = e.target.closest('[data-ics]');
+      if (nav) {
+        const d = new Date(Number(root.dataset.y), Number(root.dataset.m) + Number(nav.dataset.calNav), 1);
+        root.dataset.y = d.getFullYear();
+        root.dataset.m = d.getMonth();
+        delete root.dataset.day;
+      } else if (day) {
+        if (root.dataset.day === day.dataset.day) delete root.dataset.day; else root.dataset.day = day.dataset.day;
+      } else if (e.target.closest('[data-cal-all]')) {
+        delete root.dataset.day;
+      } else if (ics) {
+        downloadIcs(CAL_REGISTRY[root.dataset.cal].events[Number(ics.dataset.ics)]);
+        return;
+      } else return;
+      renderCalendar(root);
+    });
+  });
 }
 
 // Photos : diaporama (fondu, glissé ou zoom), mosaïque de vignettes ou bande défilante
@@ -718,54 +892,95 @@ function carouselHTML(m) {
   const P = m.params || {};
   const photos = (m.data && m.data.photos) || [];
   if (!photos.length) return '<p class="muted">Aucune photo visible pour le moment.</p>';
-  const caption = p => (P.legende === false ? '' : `<figcaption>${esc(p.title || '')}${p.galleryTitle ? ` <span>· ${esc(p.galleryTitle)}</span>` : ''}</figcaption>`);
+  const caption = p => (P.legende === false ? '' : `<figcaption><strong>${esc(p.title || '')}</strong>${p.author ? ` <span>${esc(p.author)}</span>` : ''}${p.galleryTitle ? ` <span>· ${esc(p.galleryTitle)}</span>` : ''}</figcaption>`);
   const link = p => `/pages/galerie.html?id=${p.galleryId}`;
   if (P.affichage === 'mosaique') {
     return `<div class="hm-mosaic">${photos.map(p => `
-      <a href="${link(p)}" title="${esc(p.title || '')}"><img src="${p.thumbUrl}" alt="${esc(p.title || '')}" loading="lazy"></a>`).join('')}</div>`;
+      <a href="${link(p)}" title="${esc(p.title || '')}"><img src="${p.thumbUrl}" alt="${esc(p.title || '')}" loading="lazy">${
+        P.legende === false ? '' : `<span class="hm-mosaic-cap">${esc(p.title || '')}</span>`}</a>`).join('')}</div>`;
   }
   if (P.affichage === 'bande') {
     return `<div class="hm-strip${P.auto === false ? '' : ' is-auto'}" style="--dur:${photos.length * (P.intervalle || 6)}s"><div class="hm-strip-track">${
       [...photos, ...(P.auto === false ? [] : photos)].map(p => `
         <a href="${link(p)}"><figure><img src="${p.previewUrl}" alt="${esc(p.title || '')}" loading="lazy">${caption(p)}</figure></a>`).join('')}</div></div>`;
   }
+  const auto = P.auto !== false && photos.length > 1;
   return `
-    <div class="carousel car-${P.transition || 'fondu'} fit-${P.ajustement || 'remplir'}" data-carousel data-interval="${P.intervalle || 6}" data-auto="${P.auto === false ? 0 : 1}">
+    <div class="carousel car-${P.transition || 'fondu'} fit-${P.ajustement || 'remplir'}" data-carousel data-interval="${P.intervalle || 6}"
+      data-auto="${auto ? 1 : 0}" tabindex="0" aria-roledescription="carrousel" aria-label="${esc(P.titre || 'Photos')}">
       <div class="car-stage">${photos.map((p, i) => `
-        <figure class="car-slide${i === 0 ? ' is-active' : ''}">
-          <img src="${p.previewUrl}" alt="${esc(p.title || '')}" loading="lazy">
+        <figure class="car-slide${i === 0 ? ' is-active' : ''}" aria-hidden="${i === 0 ? 'false' : 'true'}">
+          <img src="${p.previewUrl}" alt="${esc(p.title || '')}" loading="${i === 0 ? 'eager' : 'lazy'}" draggable="false">
           ${caption(p)}
         </figure>`).join('')}
+        ${auto && P.progression !== false ? '<span class="car-progress"><i></i></span>' : ''}
+        ${P.navigation === false || photos.length < 2 ? '' : `
+          <button type="button" class="car-arrow is-prev" data-car="prev" aria-label="Photo précédente">‹</button>
+          <button type="button" class="car-arrow is-next" data-car="next" aria-label="Photo suivante">›</button>`}
+        ${P.pleinEcran === false ? '' : '<button type="button" class="car-full" data-car="full" aria-label="Plein écran" title="Plein écran">⤢</button>'}
       </div>
-      ${P.navigation === false ? '' : `<p class="inline car-nav">
-        <button class="secondary" type="button" data-car="prev" aria-label="Photo précédente">‹</button>
-        <span class="muted car-count">1 / ${photos.length}</span>
-        <button class="secondary" type="button" data-car="next" aria-label="Photo suivante">›</button>
-      </p>`}
+      ${P.points === false || photos.length < 2 ? '' : `<div class="car-dots" role="tablist">${photos.map((_, i) => `
+        <button type="button" data-car-dot="${i}" aria-label="Photo ${i + 1}"${i === 0 ? ' class="is-on"' : ''}></button>`).join('')}</div>`}
     </div>`;
 }
 
-// Défilement automatique (en pause au survol) et boutons des carrousels de la page
+// Diaporamas : défilement automatique (pause au survol, au focus et hors écran), flèches, points,
+// glisser du doigt, flèches du clavier, plein écran
 function setupCarousels() {
   document.querySelectorAll('[data-carousel]').forEach(root => {
     const slides = [...root.querySelectorAll('.car-slide')];
-    const count = root.querySelector('.car-count');
+    const dots = [...root.querySelectorAll('[data-car-dot]')];
+    const bar = root.querySelector('.car-progress > i');
+    const duration = Number(root.dataset.interval) * 1000;
     let current = 0;
-    let paused = false;
+    let elapsed = 0;
+    let hover = false;
+    let visible = true;
     const show = n => {
       current = (n + slides.length) % slides.length;
-      slides.forEach((s, k) => s.classList.toggle('is-active', k === current));
-      if (count) count.textContent = `${current + 1} / ${slides.length}`;
+      slides.forEach((s, k) => { s.classList.toggle('is-active', k === current); s.setAttribute('aria-hidden', k === current ? 'false' : 'true'); });
+      dots.forEach((d, k) => d.classList.toggle('is-on', k === current));
+      elapsed = 0;
+      if (bar) bar.style.width = '0%';
     };
-    const prev = root.querySelector('[data-car="prev"]');
-    const next = root.querySelector('[data-car="next"]');
-    if (prev) prev.addEventListener('click', () => show(current - 1));
-    if (next) next.addEventListener('click', () => show(current + 1));
-    root.addEventListener('mouseenter', () => { paused = true; });
-    root.addEventListener('mouseleave', () => { paused = false; });
-    if (slides.length > 1 && root.dataset.auto !== '0') {
-      setInterval(() => { if (!paused) show(current + 1); }, Number(root.dataset.interval) * 1000);
+    root.addEventListener('click', e => {
+      const b = e.target.closest('[data-car], [data-car-dot]');
+      if (!b) return;
+      if (b.dataset.carDot !== undefined) show(Number(b.dataset.carDot));
+      else if (b.dataset.car === 'prev') show(current - 1);
+      else if (b.dataset.car === 'next') show(current + 1);
+      else if (b.dataset.car === 'full') {
+        if (document.fullscreenElement) document.exitFullscreen();
+        else if (root.requestFullscreen) root.requestFullscreen().catch(() => {});
+      }
+    });
+    root.addEventListener('keydown', e => {
+      if (e.key === 'ArrowLeft') show(current - 1);
+      if (e.key === 'ArrowRight') show(current + 1);
+    });
+    // Glisser du doigt (ou de la souris) sur la photo
+    let startX = null;
+    const stage = root.querySelector('.car-stage');
+    stage.addEventListener('pointerdown', e => { if (!e.target.closest('button')) startX = e.clientX; });
+    stage.addEventListener('pointerup', e => {
+      if (startX === null) return;
+      const dx = e.clientX - startX;
+      startX = null;
+      if (Math.abs(dx) > 40) show(current + (dx < 0 ? 1 : -1));
+    });
+    root.addEventListener('mouseenter', () => { hover = true; });
+    root.addEventListener('mouseleave', () => { hover = false; });
+    if ('IntersectionObserver' in window) {
+      new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; }).observe(root);
     }
+    if (root.dataset.auto !== '1') return;
+    const STEP = 100;
+    setInterval(() => {
+      if (hover || !visible || document.hidden || root.contains(document.activeElement)) return;
+      elapsed += STEP;
+      if (bar) bar.style.width = `${Math.min(100, (elapsed / duration) * 100)}%`;
+      if (elapsed >= duration) show(current + 1);
+    }, STEP);
   });
 }
 
@@ -1458,6 +1673,9 @@ const ADMIN_MENUS = [
   { key: 'galeries', label: 'Galeries', items: [
     ['galeries', 'Galeries', 'galleries', null, ['gallery:manage']],
     ['concours', 'Concours', 'contests', null, ['contest:manage']],
+  ] },
+  { key: 'fichiers', label: 'Fichiers', items: [
+    ['fichiers', 'Fichiers du site', 'files', null, ['file:manage']],
   ] },
   { key: 'membres', label: 'Membres', items: [
     ['utilisateurs', 'Utilisateurs', 'users', null, ['user:manage']],
@@ -2627,8 +2845,11 @@ function moduleContentFields(type, p, { posts, contests, galleries }) {
     + fTxt('chapo', 'Texte d’introduction (facultatif)', p.chapo, 300);
   switch (type) {
     case 'calendrier':
-      return titre + `<div class="checks">${fNum('nombre', 'Évènements à venir affichés', p.nombre || 5, 1, 10)}</div>`
-        + fChk('grille', 'Afficher la grille du mois', p.grille !== false);
+      return titre + `<div class="checks">
+          ${fSel('affichage', 'Affichage', [['mois_liste', 'Mois et prochains évènements'], ['liste', 'Prochains évènements seulement'], ['mois', 'Mois seulement']], p.affichage || (p.grille === false ? 'liste' : 'mois_liste'))}
+          ${when('affichage:mois_liste,liste', fNum('nombre', 'Évènements à venir affichés', p.nombre || 5, 1, 20))}
+        </div>${fChk('agenda', 'Bouton « Ajouter à mon agenda » (fichier .ics)', p.agenda !== false)}
+        <p class="muted">Le mois se parcourt avec ‹ › ; un clic sur un jour coloré affiche ses évènements.</p>`;
     case 'carrousel':
       return titre + `<div class="checks">
           ${fSel('affichage', 'Affichage', [['diaporama', 'Diaporama'], ['mosaique', 'Mosaïque de vignettes'], ['bande', 'Bande défilante']], p.affichage)}
@@ -2641,37 +2862,56 @@ function moduleContentFields(type, p, { posts, contests, galleries }) {
           ${when('affichage:diaporama', fSel('transition', 'Transition', [['fondu', 'Fondu'], ['glisse', 'Glissé'], ['zoom', 'Zoom lent']], p.transition))}
           ${when('affichage:diaporama', fSel('ajustement', 'Cadrage', OPT_FIT, p.ajustement))}
         </div>
-        ${fChk('auto', 'Défilement automatique', p.auto !== false)}
+        ${fChk('auto', 'Défilement automatique', p.auto !== false)}`)}
         ${fChk('legende', 'Afficher les légendes', p.legende !== false)}
-        ${when('affichage:diaporama', fChk('navigation', 'Afficher les boutons ‹ ›', p.navigation !== false))}`)}`;
+        ${when('affichage:diaporama', `<div class="inline">
+          ${fChk('navigation', 'Flèches ‹ ›', p.navigation !== false)}
+          ${fChk('points', 'Points de navigation', p.points !== false)}
+          ${fChk('progression', 'Barre de progression', p.progression !== false)}
+          ${fChk('pleinEcran', 'Bouton plein écran', p.pleinEcran !== false)}
+        </div>`)}`;
     case 'billets':
       return titre + `<div class="checks">
+          ${fSel('affichage', 'Affichage', [['liste', 'Liste'], ['cartes', 'Cartes'], ['chronologie', 'Chronologie']], p.affichage)}
           ${fNum('nombre', 'Nombre de billets', p.nombre || 3, 1, 10)}
-          ${fNum('colonnes', 'Colonnes', p.colonnes || 1, 1, 3)}
+          ${when('affichage:liste,cartes', fNum('colonnes', 'Colonnes', p.colonnes || 1, 1, 3))}
           ${fNum('extrait', 'Longueur de l’extrait', p.extrait || 0, 0, 2000, '0 = texte entier')}
-        </div>${fChk('auteur', 'Afficher l’auteur et la date', p.auteur !== false)}`;
+        </div>${fChk('lireSuite', '« Lire la suite » pour déplier le texte complet', p.lireSuite !== false)}
+        ${fChk('auteur', 'Afficher l’auteur et la date', p.auteur !== false)}`;
     case 'billet': {
       const options = [...posts];
       if (p.postId && !options.some(b => b.id === p.postId)) options.push({ id: p.postId, title: `Billet n° ${p.postId}`, published: true });
       return titre + `<div class="checks">
           ${fSel('postId', 'Billet affiché', [['', 'Le dernier billet publié'], ...options.map(b => [b.id, b.title + (b.published ? '' : ' (brouillon)')])], p.postId)}
           ${fNum('extrait', 'Longueur de l’extrait', p.extrait || 0, 0, 2000, '0 = texte entier')}
-        </div>${fChk('auteur', 'Afficher l’auteur et la date', p.auteur !== false)}`;
+        </div>${fChk('lireSuite', '« Lire la suite » pour déplier le texte complet', p.lireSuite !== false)}
+        ${fChk('auteur', 'Afficher l’auteur et la date', p.auteur !== false)}`;
     }
     case 'texte':
-      return titre + fArea('contenu', 'Texte', p.contenu, 5000, 5)
-        + fSel('taille', 'Taille du texte', [['petit', 'Petit'], ['normal', 'Normal'], ['grand', 'Grand'], ['citation', 'Citation']], p.taille);
+      return titre + fArea('contenu', 'Texte', p.contenu, 5000, 7, '## Intertitre\nUn paragraphe avec du **gras**, de l’*italique* et un [lien](https://…).\n- un point\n- un autre point')
+        + '<p class="muted">Mise en forme : **gras**, *italique*, [texte du lien](https://… ou /api/files/…), ## intertitre, - liste, 1. liste numérotée, &gt; citation.</p>'
+        + `<div class="checks">
+          ${fSel('taille', 'Taille du texte', [['petit', 'Petit'], ['normal', 'Normal'], ['grand', 'Grand'], ['citation', 'Citation']], p.taille)}
+          ${when('taille:petit,normal,grand', fNum('colonnes', 'Colonnes', p.colonnes || 1, 1, 3))}
+          ${when('taille:citation', fTxt('auteurCitation', 'Auteur de la citation', p.auteurCitation, 120))}
+        </div>
+        ${fChk('miseEnForme', 'Appliquer la mise en forme', p.miseEnForme !== false)}
+        ${when('taille:petit,normal,grand', fChk('lettrine', 'Lettrine (grande première lettre)', !!p.lettrine))}`;
     case 'liens': {
-      const lines = (p.items || []).map(i => `${i.titre} | ${i.url} | ${i.description || ''}`).join('\n');
-      return titre + fArea('liens', 'Liens : une ligne par lien, au format « Titre | https://adresse | description »', lines, 20000, 5, 'Fédération photo | https://example.org | Adhésion et assurance')
-        + fSel('affichage', 'Affichage', [['liste', 'Liste'], ['boutons', 'Boutons'], ['cartes', 'Cartes']], p.affichage);
+      const lines = (p.items || []).map(i => [i.titre, i.url, i.description || '', ...(i.image ? [i.image] : [])].join(' | ')).join('\n');
+      return titre + fArea('liens', 'Liens : une ligne par lien, « Titre | adresse | description | logo »', lines, 20000, 6, 'Fédération photo | https://example.org | Adhésion et assurance | /api/files/3/logo.png')
+        + '<p class="muted">L’adresse peut être un site (https://…) ou un fichier du site (/api/files/…). Le logo est facultatif : copiez le lien d’une image depuis Administration → Fichiers.</p>'
+        + `<div class="checks">${fSel('affichage', 'Affichage', [['liste', 'Liste'], ['boutons', 'Boutons'], ['cartes', 'Cartes'], ['logos', 'Mur de logos']], p.affichage)}</div>`
+        + fChk('nouvelOnglet', 'Ouvrir les sites externes dans un nouvel onglet', p.nouvelOnglet !== false);
     }
     case 'resultats': {
       const closed = contests.filter(c => c.status === 'clos');
       return titre + `<div class="checks">
           ${fSel('concoursId', 'Concours', [['', 'Le dernier concours clôturé'], ...closed.map(c => [c.id, c.title])], p.concoursId)}
           ${fNum('nombre', 'Photos classées', p.nombre || 3, 1, 10)}
-        </div>${fChk('vignettes', 'Afficher les vignettes', !!p.vignettes)}${fChk('podium', 'Mettre en avant le podium', !!p.podium)}`;
+        </div>${fChk('podium', 'Podium pour les 3 premiers', !!p.podium)}
+        ${fChk('vignettes', 'Afficher les vignettes des photos', !!p.vignettes)}
+        ${fChk('notes', 'Barres de note sur 20', p.notes !== false)}`;
     }
     case 'photo':
       return titre + `<div class="checks">
@@ -2791,28 +3031,35 @@ function readModuleParams(type, card) {
     masquerMobile: b('masquerMobile'), fondPhotoId: id('fondPhotoId'),
   };
   switch (type) {
-    case 'calendrier': Object.assign(params, { nombre: n('nombre'), grille: b('grille') }); break;
+    case 'calendrier': Object.assign(params, { affichage: v('affichage'), grille: v('affichage') !== 'liste', nombre: n('nombre'), agenda: b('agenda') }); break;
     case 'carrousel':
     case 'coups_de_coeur':
       Object.assign(params, {
         affichage: v('affichage'), galerieId: id('galerieId'), ordre: v('ordre'), nombre: n('nombre'),
         intervalle: n('intervalle'), transition: v('transition'), ajustement: v('ajustement'),
         auto: b('auto'), legende: b('legende'), navigation: b('navigation'),
+        points: b('points'), progression: b('progression'), pleinEcran: b('pleinEcran'),
       });
       break;
-    case 'billets': Object.assign(params, { nombre: n('nombre'), colonnes: n('colonnes'), extrait: n('extrait'), auteur: b('auteur') }); break;
-    case 'billet': Object.assign(params, { postId: id('postId'), extrait: n('extrait'), auteur: b('auteur') }); break;
-    case 'texte': Object.assign(params, { contenu: v('contenu'), taille: v('taille') }); break;
+    case 'billets': Object.assign(params, { affichage: v('affichage'), nombre: n('nombre'), colonnes: n('colonnes'), extrait: n('extrait'), auteur: b('auteur'), lireSuite: b('lireSuite') }); break;
+    case 'billet': Object.assign(params, { postId: id('postId'), extrait: n('extrait'), auteur: b('auteur'), lireSuite: b('lireSuite') }); break;
+    case 'texte':
+      Object.assign(params, { contenu: v('contenu'), taille: v('taille'), colonnes: n('colonnes'), auteurCitation: v('auteurCitation'), miseEnForme: b('miseEnForme'), lettrine: b('lettrine') });
+      break;
     case 'liens':
       // Une ligne par lien : « Titre | adresse | description » ; les lignes vides sont ignorées
       params.items = (v('liens') || '').split('\n').map(l => l.trim()).filter(Boolean).map(l => {
-        const [titre = '', url = '', ...rest] = l.split('|').map(s => s.trim());
-        return { titre, url, description: rest.join(' | ') };
+        // « Titre | adresse | description | logo » : le dernier champ est un logo s'il ressemble à une adresse
+        const parts = l.split('|').map(s => s.trim());
+        const image = parts.length >= 4 && /^(https?:\/\/|\/)/.test(parts[parts.length - 1]) ? parts.pop() : '';
+        const [titre = '', url = '', ...rest] = parts;
+        return { titre, url, description: rest.join(' | '), ...(image ? { image } : {}) };
       });
       params.affichage = v('affichage');
+      params.nouvelOnglet = b('nouvelOnglet');
       break;
     case 'resultats':
-      Object.assign(params, { classement: 'jury', concoursId: id('concoursId'), nombre: n('nombre'), vignettes: b('vignettes'), podium: b('podium') });
+      Object.assign(params, { classement: 'jury', concoursId: id('concoursId'), nombre: n('nombre'), vignettes: b('vignettes'), podium: b('podium'), notes: b('notes') });
       break;
     case 'photo':
       Object.assign(params, { choix: v('choix'), galerieId: id('galerieId'), photoId: id('photoId'), ajustement: v('ajustement'), legende: b('legende'), lien: b('lien') });
@@ -3323,6 +3570,255 @@ TAB_LOADERS.home = async () => {
     await api(`/home/events/${btn.dataset.delEvent}`, { method: 'DELETE' }).catch(err => say(msg, err.message));
     TAB_LOADERS.home();
   }));
+};
+
+// ---------- Administration : fichiers du site ----------
+// Envoi par glisser-déposer, dossiers, recherche, filtres par type, lien à copier,
+// renommage et changement de dossier (barre « Enregistrer »), corbeille récupérable.
+const FILE_KINDS = [
+  ['tous', 'Tous les types', () => true],
+  ['images', 'Images', m => m.startsWith('image/')],
+  ['documents', 'Documents', m => /^(application|text)\//.test(m) && m !== 'application/zip'],
+  ['medias', 'Vidéos et sons', m => /^(video|audio)\//.test(m)],
+  ['archives', 'Archives ZIP', m => m === 'application/zip'],
+];
+const FILES_VIEW = { folder: null, kind: 'tous', q: '', trash: false };
+const fmtSize = n => (n < 1024 ? `${n} o`
+  : n < 1048576 ? `${Math.round(n / 1024)} Ko`
+  : n < 1073741824 ? `${(n / 1048576).toFixed(1).replace('.', ',')} Mo`
+  : `${(n / 1073741824).toFixed(2).replace('.', ',')} Go`);
+const fileExt = name => ((name.match(/\.([a-z0-9]{1,5})$/i) || [])[1] || '?').toUpperCase();
+const fileKindClass = m => (m.startsWith('image/') ? 'img' : m === 'application/pdf' ? 'pdf' : /^(video|audio)\//.test(m) ? 'media'
+  : /sheet|excel|csv/.test(m) ? 'sheet' : /presentation|powerpoint/.test(m) ? 'slides' : m === 'application/zip' ? 'zip' : 'doc');
+
+TAB_LOADERS.files = async () => {
+  const panel = document.querySelector('[data-panel="files"]');
+  const S = FILES_VIEW;
+  const { files, folders, stats, accept, maxSize } = await api(`/files${S.trash ? '?corbeille=1' : ''}`);
+  const mode = (() => { try { return localStorage.getItem('filesMode') || 'grille'; } catch (e) { return 'grille'; } })();
+  if (S.folder !== null && S.folder !== '' && !folders.some(f => f.folder === S.folder)) S.folder = null;
+
+  const card = f => `
+    <article class="file-card" data-file="${f.id}" data-folder="${esc(f.folder)}" data-mime="${esc(f.mime)}">
+      <a class="file-thumb" href="${f.url}" target="_blank" rel="noopener" title="Ouvrir">${f.thumbUrl
+        ? `<img src="${f.thumbUrl}" alt="" loading="lazy">`
+        : `<span class="file-icon kind-${fileKindClass(f.mime)}">${esc(fileExt(f.name))}</span>`}</a>
+      <div class="file-info">
+        ${S.trash
+          ? `<strong class="file-title">${esc(f.name)}</strong><small class="muted">${f.folder ? `Dossier ${esc(f.folder)} · ` : ''}mis à la corbeille le ${fmtDate(f.deletedAt)}</small>`
+          : `<input class="file-title" name="name" value="${esc(f.name)}" maxlength="200" aria-label="Nom du fichier">
+             <input class="file-folder" name="folder" list="files-folders" value="${esc(f.folder)}" maxlength="80" placeholder="Sans dossier" aria-label="Dossier">`}
+        <small class="muted file-meta">${esc(fileExt(f.name))} · ${fmtSize(f.size)}${f.width ? ` · ${f.width} × ${f.height}` : ''} · ${fmtDate(f.createdAt)}${f.uploadedBy ? ` · ${esc(f.uploadedBy)}` : ''}</small>
+      </div>
+      <div class="file-actions">${S.trash ? `
+        <button type="button" class="secondary" data-restore="${f.id}">Restaurer</button>
+        <button type="button" class="secondary danger-text" data-destroy="${f.id}">Supprimer définitivement</button>` : `
+        <button type="button" class="secondary" data-copy="${f.id}" title="Copier l’adresse du fichier">Copier le lien</button>
+        <a class="btn secondary" href="${f.url}?download" title="Télécharger">⇩</a>
+        <button type="button" class="secondary" data-trash="${f.id}" title="Mettre à la corbeille">Corbeille</button>
+        <button type="button" data-save-file="${f.id}">Enregistrer</button>`}
+      </div>
+    </article>`;
+
+  const folderChips = () => {
+    const counts = new Map();
+    let root = 0;
+    files.forEach(f => { if (f.folder) counts.set(f.folder, (counts.get(f.folder) || 0) + 1); else root++; });
+    const chip = (value, label, n) => `<button type="button" class="${(S.folder === value) ? '' : 'secondary'}" data-folder-chip="${value === null ? '*' : esc(value)}">${esc(label)} <small>${n}</small></button>`;
+    return chip(null, 'Tous', files.length) + (root && counts.size ? chip('', 'Sans dossier', root) : '')
+      + [...counts.entries()].sort((a, b) => a[0].localeCompare(b[0], 'fr')).map(([k, n]) => chip(k, k, n)).join('');
+  };
+
+  panel.innerHTML = `<div class="files-admin">
+    <div class="page-head">
+      <p class="files-stats"><strong>${stats.count}</strong> fichier(s) · ${fmtSize(stats.size)}</p>
+      <div class="inline">
+        <div class="view-modes" role="group" aria-label="Affichage">
+          <button type="button" data-mode="grille"${mode === 'grille' ? ' class="is-on"' : ''}>Grille</button>
+          <button type="button" data-mode="liste"${mode === 'liste' ? ' class="is-on"' : ''}>Liste</button>
+        </div>
+        <button type="button" class="secondary" data-trash-view>${S.trash ? '← Retour aux fichiers' : `Corbeille (${stats.trash})`}</button>
+      </div>
+    </div>
+    <p id="files-msg" class="muted" role="status"></p>
+    ${S.trash
+      ? '<p class="muted">Les fichiers de la corbeille ne sont plus accessibles sur le site. Vous pouvez les restaurer à tout moment ; la suppression définitive demande votre mot de passe.</p>'
+      : `<label class="file-drop" data-drop>
+          <input type="file" multiple accept="${esc(accept.join(','))}" hidden data-file-input>
+          <strong>Déposez vos fichiers ici</strong> <span>ou cliquez pour les choisir</span>
+          <small class="muted">Images, PDF, documents bureautiques, vidéos, sons, ZIP · ${fmtSize(maxSize)} maximum par fichier</small>
+          <span class="file-progress" hidden><span></span></span>
+        </label>
+        <div class="inline files-dest">
+          <label for="files-dest">Envoyer dans le dossier</label>
+          <input id="files-dest" list="files-folders" maxlength="80" placeholder="Sans dossier (ou nom d’un nouveau dossier)" value="${esc(S.folder || '')}">
+        </div>`}
+    <datalist id="files-folders">${folders.map(f => `<option value="${esc(f.folder)}">`).join('')}</datalist>
+    <div class="files-tools">
+      ${S.trash ? '' : `<nav class="filters files-folders" aria-label="Dossiers"></nav>`}
+      <div class="inline">
+        <input type="search" data-q value="${esc(S.q)}" placeholder="Rechercher un fichier…" aria-label="Rechercher">
+        <select data-kind aria-label="Type de fichier">${FILE_KINDS.map(([k, l]) => `<option value="${k}"${k === S.kind ? ' selected' : ''}>${l}</option>`).join('')}</select>
+      </div>
+    </div>
+    <div class="files-list mode-${mode}" data-list>${files.map(card).join('')}</div>
+    <p class="muted" data-empty hidden>${S.trash ? 'La corbeille est vide.' : 'Aucun fichier ne correspond.'}</p>
+  </div>`;
+
+  const root = panel.querySelector('.files-admin');
+  const list = root.querySelector('[data-list]');
+  const msg = root.querySelector('#files-msg');
+  const byId = id => files.find(f => f.id === Number(id));
+
+  // Filtres : dossier, type, recherche (les cartes restent dans la page, seules certaines sont masquées)
+  const applyFilters = () => {
+    const kind = FILE_KINDS.find(k => k[0] === S.kind) || FILE_KINDS[0];
+    const q = S.q.trim().toLowerCase();
+    let shown = 0;
+    list.querySelectorAll('[data-file]').forEach(el => {
+      const f = byId(el.dataset.file);
+      const ok = (S.trash || S.folder === null || f.folder === S.folder) && kind[2](f.mime)
+        && (!q || f.name.toLowerCase().includes(q) || f.folder.toLowerCase().includes(q));
+      el.hidden = !ok;
+      if (ok) shown++;
+    });
+    root.querySelector('[data-empty]').hidden = shown > 0;
+    const nav = root.querySelector('.files-folders');
+    if (nav) {
+      nav.innerHTML = folderChips();
+      nav.querySelectorAll('[data-folder-chip]').forEach(b => b.addEventListener('click', () => {
+        S.folder = b.dataset.folderChip === '*' ? null : b.dataset.folderChip;
+        const dest = root.querySelector('#files-dest');
+        if (dest && !anyChanges()) dest.value = S.folder || '';
+        applyFilters();
+      }));
+    }
+  };
+  applyFilters();
+  root.querySelector('[data-q]').addEventListener('input', e => { S.q = e.target.value; applyFilters(); });
+  root.querySelector('[data-kind]').addEventListener('change', e => { S.kind = e.target.value; applyFilters(); });
+  root.querySelectorAll('[data-mode]').forEach(b => b.addEventListener('click', () => {
+    try { localStorage.setItem('filesMode', b.dataset.mode); } catch (e) { /* navigation privée */ }
+    list.className = `files-list mode-${b.dataset.mode}`;
+    root.querySelectorAll('[data-mode]').forEach(x => x.classList.toggle('is-on', x === b));
+  }));
+  root.querySelector('[data-trash-view]').addEventListener('click', () => {
+    const go = () => { S.trash = !S.trash; clearTrackers(); TAB_LOADERS.files(); };
+    if (!anyChanges()) return go();
+    askModal({ title: 'Modifications non enregistrées', text: '<p>Les renommages non enregistrés seront perdus.</p>', confirmLabel: 'Continuer', danger: true })
+      .then(ok => { if (ok) go(); });
+  });
+
+  // Lien public à copier (adresse complète)
+  list.addEventListener('click', async e => {
+    const btn = e.target.closest('[data-copy]');
+    if (!btn) return;
+    const url = location.origin + byId(btn.dataset.copy).url;
+    try {
+      await navigator.clipboard.writeText(url);
+      say(msg, `Lien copié : ${url}`, true);
+    } catch (err) {
+      window.prompt('Copiez le lien :', url);
+    }
+  });
+
+  if (S.trash) {
+    list.querySelectorAll('[data-restore]').forEach(b => b.addEventListener('click', async () => {
+      try { await api(`/files/${b.dataset.restore}/restaurer`, { method: 'POST' }); TAB_LOADERS.files(); } catch (err) { say(msg, err.message); }
+    }));
+    list.querySelectorAll('[data-destroy]').forEach(b => b.addEventListener('click', () => {
+      const f = byId(b.dataset.destroy);
+      askModal({
+        title: 'Supprimer définitivement ?',
+        text: `<p>« ${esc(f.name)} » sera effacé du serveur. <strong>Cette action est irréversible</strong> : les pages qui utilisent ce fichier afficheront un lien cassé.</p>`,
+        confirmLabel: 'Supprimer définitivement',
+        danger: true,
+        password: true,
+        onConfirm: password => api(`/files/${f.id}`, { method: 'DELETE', body: { password } }),
+      }).then(ok => { if (ok) TAB_LOADERS.files(); });
+    }));
+    return;
+  }
+
+  // Renommage et changement de dossier : barre flottante « Enregistrer / Annuler »
+  trackChanges(list, { units: '[data-file]', saveSel: '[data-save-file]' });
+  list.querySelectorAll('[data-save-file]').forEach(btn => btn.addEventListener('click', async () => {
+    const el = list.querySelector(`[data-file="${btn.dataset.saveFile}"]`);
+    try {
+      const { file } = await api(`/files/${btn.dataset.saveFile}`, {
+        method: 'PATCH',
+        body: { name: field(el, 'name').value, folder: field(el, 'folder').value },
+      });
+      Object.assign(byId(file.id), file);
+      field(el, 'name').value = file.name;
+      field(el, 'folder').value = file.folder;
+      el.querySelector('.file-thumb').href = file.url;
+      el.dispatchEvent(new Event('saved', { bubbles: true }));
+      say(msg, 'Fichier enregistré. Les liens déjà utilisés restent valides.', true);
+      applyFilters();
+    } catch (err) { say(msg, err.message); }
+  }));
+
+  // Corbeille : le fichier disparaît du site mais reste récupérable
+  list.querySelectorAll('[data-trash]').forEach(b => b.addEventListener('click', async () => {
+    const f = byId(b.dataset.trash);
+    try {
+      await api(`/files/${f.id}/corbeille`, { method: 'POST' });
+      list.querySelector(`[data-file="${f.id}"]`).remove();
+      files.splice(files.indexOf(f), 1);
+      stats.count--; stats.size -= f.size; stats.trash++;
+      root.querySelector('.files-stats').innerHTML = `<strong>${stats.count}</strong> fichier(s) · ${fmtSize(stats.size)}`;
+      root.querySelector('[data-trash-view]').textContent = `Corbeille (${stats.trash})`;
+      say(msg, `« ${f.name} » est dans la corbeille.`, true);
+      applyFilters();
+      refreshSaveBar();
+    } catch (err) { say(msg, err.message); }
+  }));
+
+  // Envoi : glisser-déposer ou choix, avec barre de progression
+  const drop = root.querySelector('[data-drop]');
+  const input = root.querySelector('[data-file-input]');
+  const bar = drop.querySelector('.file-progress');
+  const send = list0 => {
+    const chosen = [...list0];
+    if (!chosen.length) return;
+    if (anyChanges()) { say(msg, 'Enregistrez ou annulez d’abord vos modifications en cours.'); return; }
+    const okExt = new Set(accept);
+    const refused = chosen.filter(f => !okExt.has((f.name.match(/\.[^.]+$/) || [''])[0].toLowerCase()) || f.size > maxSize);
+    const good = chosen.filter(f => !refused.includes(f));
+    if (!good.length) { say(msg, `Format non accepté ou fichier trop volumineux : ${refused.map(f => f.name).join(', ')}`); return; }
+    const form = new FormData();
+    form.append('folder', root.querySelector('#files-dest').value);
+    form.append('count', String(good.length));
+    good.forEach(f => form.append('files', f, f.name));
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `${API}/files`);
+    xhr.withCredentials = true;
+    bar.hidden = false;
+    drop.classList.add('is-busy');
+    xhr.upload.addEventListener('progress', e => {
+      if (e.lengthComputable) bar.firstElementChild.style.width = `${Math.round((e.loaded / e.total) * 100)}%`;
+    });
+    xhr.addEventListener('loadend', () => {
+      drop.classList.remove('is-busy');
+      bar.hidden = true;
+      let data = null;
+      try { data = JSON.parse(xhr.responseText); } catch (e) { /* réponse vide */ }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        S.folder = root.querySelector('#files-dest').value.trim() || (S.folder === null ? null : '');
+        TAB_LOADERS.files().then(() => say($('#files-msg'),
+          `${data.files.length} fichier(s) envoyé(s).${refused.length ? ` Refusé(s) : ${refused.map(f => f.name).join(', ')}.` : ''}`, true));
+      } else {
+        say(msg, msgFor(data));
+      }
+    });
+    xhr.send(form);
+  };
+  const msgFor = data => (data && data.error && ERRORS[data.error]) || 'L’envoi a échoué.';
+  input.addEventListener('change', () => { send(input.files); input.value = ''; });
+  ['dragenter', 'dragover'].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.add('is-over'); }));
+  ['dragleave', 'drop'].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.remove('is-over'); }));
+  drop.addEventListener('drop', e => send(e.dataTransfer.files));
 };
 
 async function pageAdmin() {

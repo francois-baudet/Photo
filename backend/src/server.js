@@ -20,6 +20,7 @@ app.use((err, req, res, next) => {
 });
 
 ensureStorage()
+  .then(() => require('./routes/files').ensureDirs())
   .then(() => {
     app.listen(config.port, () => {
       // Ouverture et clôture automatiques des concours : vérifiées chaque minute

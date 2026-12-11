@@ -9,6 +9,7 @@ router.use('/contests', require('./contests'));
 router.use('/posts', require('./posts'));
 router.use('/home', require('./home'));
 router.use('/admin', require('./admin'));
+router.use('/files', require('./files'));
 
 // GET /api/site : réglages publics (nom du club)
 router.get('/site', async (req, res) => {
