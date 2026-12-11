@@ -13,7 +13,15 @@ const { requireAuth, requirePermission, hasPermission } = require('../middleware
 const photos = require('../services/photos');
 
 const NOTES_VISIBILITY = ['pendant', 'fin'];
-const STATUSES = ['brouillon', 'ouvert', 'clos'];
+// Transitions de statut autorisées (le concours archivé peut revenir à clos)
+const TRANSITIONS = {
+  brouillon: ['ouvert'],
+  ouvert: ['pause', 'clos'],
+  pause: ['ouvert', 'clos'],
+  clos: ['ouvert', 'archive'],
+  archive: [], // archivage définitif : aucun retour possible
+};
+const isFrozen = contest => contest.status === 'clos' || contest.status === 'archive';
 
 const bad = (res, error) => res.status(400).json({ error });
 
@@ -33,8 +41,7 @@ const quotaOrNull = v => {
 async function applySchedules() {
   await query(
     `UPDATE contests c SET status = 'ouvert'
-      WHERE c.status = 'brouillon' AND c.opens_at IS NOT NULL AND c.opens_at <= now()
-        AND (SELECT COUNT(*) FROM contest_jurors j WHERE j.contest_id = c.id) = c.jury_count`
+      WHERE c.status = 'brouillon' AND c.opens_at IS NOT NULL AND c.opens_at <= now()`
   );
   await query(
     `UPDATE contests SET status = 'clos'
@@ -79,7 +86,7 @@ async function membershipOf(contestId, userId) {
 // La règle vaut pour tout le monde, gestionnaires compris : moyennes et classements restent masqués
 // tant que le concours n'est pas clos (réglage « à la fin du concours »).
 function notesVisible(contest) {
-  return contest.notes_visibility === 'pendant' || contest.status === 'clos';
+  return contest.notes_visibility === 'pendant' || isFrozen(contest);
 }
 
 // Photos de la galerie du concours, avec moyennes (uniquement si les notes sont visibles)
@@ -101,18 +108,20 @@ async function contestPhotos(contest, user) {
     [contest.gallery_id, user.id]
   );
   const visible = notesVisible(contest);
-  return rows.map(p => ({
+  // Juré : photos anonymes (pas de titre ni d'auteur), pas de moyenne, seulement sa propre note
+  const juror = (await membershipOf(contest.id, user.id)).juror;
+  return rows.map((p, idx) => ({
     id: p.id,
-    title: p.title,
-    author: p.author,
+    title: juror ? `Photo n°${idx + 1}` : p.title,
+    author: juror ? null : p.author,
     ownerId: p.ownerId,
     thumbUrl: p.hasThumb ? `/api/photos/${p.id}/thumb?v=${p.version}` : null,
     previewUrl: p.hasPreview ? `/api/photos/${p.id}/preview?v=${p.version}` : null,
     fullUrl: p.hasPreview && user.role !== 'visiteur' ? `/api/photos/${p.id}/full?v=${p.version}` : null,
     myScore: p.myScore,
     // Notes par juré : toutes si les notes sont visibles, sinon seulement la mienne (si je suis juré)
-    jurorScores: visible ? (p.jurorScores || {}) : (p.myScore != null ? { [user.id]: p.myScore } : {}),
-    juryAvg: visible ? p.juryAvg : null,
+    jurorScores: juror || !visible ? (p.myScore != null ? { [user.id]: p.myScore } : {}) : (p.jurorScores || {}),
+    juryAvg: visible && !juror ? p.juryAvg : null,
   }));
 }
 
@@ -120,12 +129,13 @@ async function contestPhotos(contest, user) {
 router.get('/', requireAuth, async (req, res) => {
   await applySchedules();
   const { rows } = await query(
-    `SELECT c.id, c.title, c.status, c.jury_count AS "juryCount", c.gallery_id AS "galleryId",
+    `SELECT c.id, c.title, c.status, c.gallery_id AS "galleryId",
             EXISTS (SELECT 1 FROM contest_jurors j WHERE j.contest_id = c.id AND j.user_id = $1) AS juror,
             EXISTS (SELECT 1 FROM contest_members m WHERE m.contest_id = c.id AND m.user_id = $1) AS member
        FROM contests c
        JOIN galleries g ON g.id = c.gallery_id AND g.kind = 'concours'
-      ORDER BY c.id DESC`,
+      WHERE c.status <> 'archive'
+      ORDER BY c.sort_order, c.id DESC`,
     [req.user.id]
   );
   res.json({ contests: rows });
@@ -134,7 +144,7 @@ router.get('/', requireAuth, async (req, res) => {
 // POST /api/contests  { title, juryCount, autoNotation, notesVisibility, memberIds, jurorIds }
 // Crée la galerie de type « concours » et le concours associé.
 router.post('/', requireAuth, requirePermission('contest:manage'), async (req, res) => {
-  const { title, juryCount, notesVisibility, maxPhotos, opensAt, closesAt, memberIds = [], jurorIds = [] } = req.body || {};
+  const { title, notesVisibility, maxPhotos, opensAt, closesAt, memberIds = [], jurorIds = [] } = req.body || {};
   const opens = isoOrNull(opensAt);
   const closes = isoOrNull(closesAt);
   if (opens === undefined || closes === undefined) return bad(res, 'date_invalide');
@@ -142,7 +152,6 @@ router.post('/', requireAuth, requirePermission('contest:manage'), async (req, r
   const quota = quotaOrNull(maxPhotos);
   if (quota === undefined) return bad(res, 'quota_invalide');
   if (typeof title !== 'string' || !title.trim() || title.trim().length > 120) return bad(res, 'titre_invalide');
-  if (!Number.isInteger(juryCount) || juryCount < 1 || juryCount > 20) return bad(res, 'nombre_de_jures_invalide');
   if (notesVisibility !== undefined && !NOTES_VISIBILITY.includes(notesVisibility)) return bad(res, 'visibilite_notes_invalide');
   if (!idList(memberIds) || !idList(jurorIds)) return bad(res, 'participants_invalides');
   const invalid = await invalidParticipants(memberIds, jurorIds);
@@ -156,9 +165,9 @@ router.post('/', requireAuth, requirePermission('contest:manage'), async (req, r
         [title.trim(), req.user.id]
       );
       const { rows } = await client.query(
-        `INSERT INTO contests (title, jury_count, notes_visibility, created_by, gallery_id, max_photos, opens_at, closes_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
-        [title.trim(), juryCount, notesVisibility || 'fin', req.user.id, g[0].id, quota, opens, closes]
+        `INSERT INTO contests (title, jury_count, notes_visibility, created_by, gallery_id, max_photos, opens_at, closes_at, sort_order)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM contests)) RETURNING id`,
+        [title.trim(), null, notesVisibility || 'fin', req.user.id, g[0].id, quota, opens, closes]
       );
       const contestId = rows[0].id;
       for (const userId of memberIds) {
@@ -200,9 +209,9 @@ router.get('/:id', requireAuth, async (req, res) => {
   const me = await membershipOf(contest.id, req.user.id);
   const canManage = hasPermission(req.user, 'contest:manage');
   const canScoreNow = contest.status === 'ouvert' && (
-    me.juror && hasPermission(req.user, 'score:jury')
+    me.juror
   );
-  const canUpload = me.member && contest.status !== 'clos' && hasPermission(req.user, 'photo:upload');
+  const canUpload = me.member && !isFrozen(contest) && contest.status !== 'pause' && hasPermission(req.user, 'photo:upload');
 
   const { rows: jurors } = await query(
     `SELECT u.id, u.display_name AS "displayName" FROM contest_jurors j
@@ -217,7 +226,6 @@ router.get('/:id', requireAuth, async (req, res) => {
       title: contest.title,
       status: contest.status,
       galleryId: contest.gallery_id,
-      juryCount: contest.jury_count,
       maxPhotos: contest.max_photos,
       opensAt: contest.opens_at,
       closesAt: contest.closes_at,
@@ -240,21 +248,20 @@ router.get('/:id', requireAuth, async (req, res) => {
 router.patch('/:id', requireAuth, requirePermission('contest:manage'), async (req, res) => {
   const contest = await loadContest(Number(req.params.id));
   if (!contest) return res.status(404).json({ error: 'introuvable' });
-  if (contest.status === 'clos') return bad(res, 'concours_clos');
+  // Concours clos ou archivé : seul le statut peut encore changer
+  if (isFrozen(contest) && Object.keys(req.body || {}).some(k => k !== 'status')) return bad(res, 'concours_clos');
 
-  const { title, status, juryCount, notesVisibility, maxPhotos, opensAt, closesAt, memberIds, jurorIds } = req.body || {};
-  const isDraft = contest.status === 'brouillon';
+  const { title, status, notesVisibility, maxPhotos, opensAt, closesAt, memberIds, jurorIds } = req.body || {};
 
   if (title !== undefined && (typeof title !== 'string' || !title.trim() || title.trim().length > 120)) {
     return bad(res, 'titre_invalide');
   }
-  if (juryCount !== undefined && (!Number.isInteger(juryCount) || juryCount < 1 || juryCount > 20)) {
-    return bad(res, 'nombre_de_jures_invalide');
-  }
   if (notesVisibility !== undefined && !NOTES_VISIBILITY.includes(notesVisibility)) return bad(res, 'visibilite_notes_invalide');
   // Dates et quota : valeurs effectives (les absentes gardent la valeur actuelle)
   const opens = opensAt !== undefined ? isoOrNull(opensAt) : isoOrNull(contest.opens_at);
-  const closes = closesAt !== undefined ? isoOrNull(closesAt) : isoOrNull(contest.closes_at);
+  let closes = closesAt !== undefined ? isoOrNull(closesAt) : isoOrNull(contest.closes_at);
+  // Réouverture d'un concours clos : une date de clôture déjà passée est retirée, sinon il se refermerait aussitôt
+  if (status === 'ouvert' && contest.status === 'clos' && closes && new Date(closes) <= new Date()) closes = null;
   if (opens === undefined || closes === undefined) return bad(res, 'date_invalide');
   if (opens && closes && opens >= closes) return bad(res, 'dates_ordre_invalide');
   const quota = maxPhotos !== undefined ? quotaOrNull(maxPhotos) : contest.max_photos;
@@ -266,22 +273,12 @@ router.patch('/:id', requireAuth, requirePermission('contest:manage'), async (re
     checkJurors: jurorIds !== undefined,
   });
   if (invalid) return bad(res, invalid);
-  if (!isDraft && juryCount !== undefined) {
-    return bad(res, 'concours_ouvert_reglages_figes');
-  }
 
   if (status !== undefined) {
-    if (!STATUSES.includes(status)) return bad(res, 'statut_invalide');
-    const order = STATUSES.indexOf(contest.status);
-    if (STATUSES.indexOf(status) !== order + 1) return bad(res, 'transition_invalide');
-  }
-  const newJuryCount = juryCount !== undefined ? juryCount : contest.jury_count;
-  if (status === 'ouvert') {
-    const { rows } = await query(
-      'SELECT COUNT(*)::int AS n FROM contest_jurors WHERE contest_id = $1',
-      [contest.id]
-    );
-    if (rows[0].n !== newJuryCount) return bad(res, 'jures_incomplets');
+    if (!Object.keys(TRANSITIONS).includes(status)) return bad(res, 'statut_invalide');
+    if (status !== contest.status && !(TRANSITIONS[contest.status] || []).includes(status)) {
+      return bad(res, 'transition_invalide');
+    }
   }
 
   try {
@@ -290,16 +287,14 @@ router.patch('/:id', requireAuth, requirePermission('contest:manage'), async (re
         `UPDATE contests SET
             title = COALESCE($1, title),
             status = COALESCE($2, status),
-            jury_count = $3,
-            notes_visibility = COALESCE($4, notes_visibility),
-            max_photos = $5,
-            opens_at = $6,
-            closes_at = $7
-          WHERE id = $8`,
+            notes_visibility = COALESCE($3, notes_visibility),
+            max_photos = $4,
+            opens_at = $5,
+            closes_at = $6
+          WHERE id = $7`,
         [
           title ? title.trim() : null,
           status || null,
-          newJuryCount,
           notesVisibility ?? null,
           quota,
           opens,
@@ -345,8 +340,9 @@ router.post('/:id/scores', requireAuth, async (req, res) => {
   const { photoId, value } = req.body || {};
   if (!Number.isInteger(photoId)) return bad(res, 'photo_invalide');
   const note = Number(value);
-  if (!Number.isFinite(note) || note < 0 || note > 20) return bad(res, 'note_invalide');
-  const rounded = Math.round(note * 10) / 10;
+  // Notes entières de 0 à 20 uniquement
+  if (!Number.isInteger(note) || note < 0 || note > 20) return bad(res, 'note_invalide');
+  const rounded = note;
 
   // La photo doit être dans la galerie du concours
   const { rows: inContest } = await query(
@@ -357,7 +353,8 @@ router.post('/:id/scores', requireAuth, async (req, res) => {
 
   // Seuls les jurés notent (les membres invités déposent leurs photos sans noter)
   const me = await membershipOf(contest.id, req.user.id);
-  if (!(me.juror && hasPermission(req.user, 'score:jury'))) {
+  // Toute personne désignée juré du concours peut noter
+  if (!me.juror) {
     return res.status(403).json({ error: 'non_autorise_a_noter' });
   }
   const kind = 'jury';
@@ -383,7 +380,7 @@ router.post('/:id/scores', requireAuth, async (req, res) => {
 router.post('/:id/convert', requireAuth, requirePermission('contest:manage'), async (req, res) => {
   const contest = await loadContest(Number(req.params.id));
   if (!contest) return res.status(404).json({ error: 'introuvable' });
-  if (contest.status !== 'clos') return bad(res, 'concours_non_clos');
+  if (!isFrozen(contest)) return bad(res, 'concours_non_clos');
   await query("UPDATE galleries SET kind = 'classique' WHERE id = $1", [contest.gallery_id]);
   res.json({ ok: true, galleryId: contest.gallery_id });
 });
@@ -422,12 +419,14 @@ router.get('/:id/scores', requireAuth, async (req, res) => {
   if (!contest) return res.status(404).json({ error: 'introuvable' });
   if (!notesVisible(contest)) return res.status(403).json({ error: 'notes_non_visibles' });
 
+  // Un juré ne voit que ses propres notes
+  const ownOnly = (await membershipOf(contest.id, req.user.id)).juror ? req.user.id : null;
   const { rows } = await query(
     `SELECT s.photo_id AS "photoId", s.scorer_kind AS kind, u.display_name AS scorer, s.value::float AS value
        FROM scores s JOIN users u ON u.id = s.scorer_id
-      WHERE s.contest_id = $1 AND s.scorer_kind = 'jury'
+      WHERE s.contest_id = $1 AND s.scorer_kind = 'jury' AND ($2::int IS NULL OR s.scorer_id = $2)
       ORDER BY s.photo_id, s.scorer_kind, u.display_name`,
-    [contest.id]
+    [contest.id, ownOnly]
   );
   res.json({ scores: rows });
 });
@@ -445,6 +444,22 @@ router.get('/:id/ranking', requireAuth, async (req, res) => {
     .map((p, i) => ({ rank: i + 1, photoId: p.id, title: p.title, author: p.author, average: p[key] }));
 
   res.json({ byJury: rank('juryAvg') });
+});
+
+// DELETE /api/contests/:id/scores/:photoId : retire ma note (la photo redevient « non notée »)
+router.delete('/:id/scores/:photoId', requireAuth, async (req, res) => {
+  const contest = await loadContest(Number(req.params.id));
+  if (!contest) return res.status(404).json({ error: 'introuvable' });
+  const photoId = Number(req.params.photoId);
+  if (!Number.isInteger(photoId)) return bad(res, 'photo_invalide');
+  const me = await membershipOf(contest.id, req.user.id);
+  if (!me.juror) return res.status(403).json({ error: 'non_autorise_a_noter' });
+  if (contest.status !== 'ouvert') return bad(res, 'concours_non_ouvert');
+  await query(
+    'DELETE FROM scores WHERE contest_id = $1 AND photo_id = $2 AND scorer_id = $3',
+    [contest.id, photoId, req.user.id]
+  );
+  res.json({ ok: true });
 });
 
 module.exports = router;

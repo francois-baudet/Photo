@@ -3,7 +3,7 @@
    Chaque page appelle sa fonction selon l'attribut data-page du <body>. */
 
 const API = '/api';
-const VISIBILITIES = ['public', 'membres', 'concours', 'jury', 'admin', 'personne'];
+const VISIBILITIES = ['public', 'membres', 'admin', 'personne'];
 // ---------- Modifications non enregistrées : barre flottante « Enregistrer / Annuler » ----------
 // Chaque zone suivie (formulaire, cartes, lignes) garde ses valeurs enregistrées. La barre n'apparaît
 // que s'il y a une modification ; elle enregistre ou annule toutes les zones modifiées.
@@ -544,14 +544,134 @@ async function refreshGalleries() {
 }
 
 async function pageGalleries() {
-  // La création de galerie se fait depuis l'onglet Galeries de l'administration
   await refreshGalleries();
+  // Créer sans gérer : un membre qui peut créer des galeries (sans les gérer) a le formulaire ici.
+  // Un gestionnaire crée depuis l'onglet Galeries de l'administration.
+  if (!can(ME, 'gallery:create') || can(ME, 'gallery:manage')) return;
+
+  $('#btn-new-gallery').hidden = false;
+  const form = $('#gallery-form');
+  // Visibilités proposées à un membre : jamais « Personne » (galerie masquée de tous)
+  $('#g-visibility').innerHTML = ['public', 'membres', 'admin']
+    .map(v => `<option value="${v}">${esc(GALLERY_VISIBILITY_LABELS[v])}</option>`).join('');
+  $('#g-upload').innerHTML = Object.entries(UPLOAD_ACCESS_LABELS)
+    .map(([v, label]) => `<option value="${v}">${esc(label)}</option>`).join('');
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    try {
+      await api('/galleries', {
+        method: 'POST',
+        body: {
+          title: field(form, 'title').value,
+          visibility: field(form, 'visibility').value,
+          uploadAccess: field(form, 'uploadAccess').value,
+        },
+      });
+      form.reset();
+      say($('#gallery-msg'), 'Galerie créée.', true);
+      await refreshGalleries();
+    } catch (err) {
+      say($('#gallery-msg'), err.message);
+    }
+  });
 }
 
 const metaLines = meta => Object.entries(meta || {})
   .filter(([, v]) => v !== null && v !== undefined && v !== '')
   .map(([k, v]) => `${esc(METADATA_LABELS[k] || k)} : ${esc(v)}`)
   .join('<br>');
+
+// ---------- Galerie : mode d'affichage (grille ou justifié) ----------
+let GALLERY_MODE = (() => {
+  try { return localStorage.getItem('gallery-view-mode') === '2' ? '2' : '1'; } catch (err) { return '1'; }
+})();
+let GALLERY_PHOTOS = [];
+const PHOTO_RATIOS = new Map(); // id de photo -> largeur / hauteur de la miniature
+const RATIO_LOADING = new Set();
+
+// Proportion réelle de la miniature : mesurée une fois, puis la mise en page est recalculée
+function ensurePhotoRatio(p) {
+  if (PHOTO_RATIOS.has(p.id) || RATIO_LOADING.has(p.id) || !p.thumbUrl) return;
+  RATIO_LOADING.add(p.id);
+  const im = new Image();
+  im.onload = () => {
+    if (im.naturalWidth && im.naturalHeight) PHOTO_RATIOS.set(p.id, im.naturalWidth / im.naturalHeight);
+    RATIO_LOADING.delete(p.id);
+    relayoutGallery();
+  };
+  im.onerror = () => { PHOTO_RATIOS.set(p.id, 1.5); RATIO_LOADING.delete(p.id); };
+  im.src = p.thumbUrl;
+}
+
+// Mode justifié : rangées de hauteur presque constante, remplissant la largeur, avec un écart minimal
+function relayoutGallery() {
+  const grid = document.getElementById('photo-grid');
+  if (!grid || !GALLERY_PHOTOS.length) return;
+  const figs = [...grid.querySelectorAll('figure.photo')];
+  if (!figs.length) return;
+  figs.sort((a, b) => Number(a.dataset.idx) - Number(b.dataset.idx));
+  // Retirer les rangées et les figures, puis les replacer selon le mode
+  grid.querySelectorAll('.jrow').forEach(r => r.remove());
+  figs.forEach(f => { f.remove(); f.style.width = ''; f.style.height = ''; });
+  if (GALLERY_MODE !== '2') {
+    grid.classList.remove('justified');
+    figs.forEach(f => grid.appendChild(f));
+    return;
+  }
+  grid.classList.add('justified');
+  const W = grid.clientWidth || 800;
+  const H = W < 600 ? 150 : 220; // hauteur cible des rangées
+  const gap = 4;
+  const byId = new Map(GALLERY_PHOTOS.map(p => [p.id, p]));
+  const rows = [];
+  let cur = [];
+  let sum = 0;
+  for (const f of figs) {
+    const id = Number(f.dataset.id);
+    const p = byId.get(id);
+    if (p) ensurePhotoRatio(p);
+    const r = PHOTO_RATIOS.get(id) || 1.5;
+    cur.push({ f, r });
+    sum += r;
+    if (sum * H + (cur.length - 1) * gap >= W) { rows.push({ items: cur, full: true }); cur = []; sum = 0; }
+  }
+  if (cur.length) rows.push({ items: cur, full: false });
+  for (const row of rows) {
+    const n = row.items.length;
+    // Rangée pleine : hauteur ajustée pour remplir la largeur ; dernière rangée incomplète : hauteur cible
+    const total = row.items.reduce((s, x) => s + x.r, 0);
+    const h = row.full ? (W - (n - 1) * gap) / total : H;
+    const div = document.createElement('div');
+    div.className = 'jrow';
+    row.items.forEach(({ f, r }) => {
+      f.style.width = `${r * h}px`;
+      f.style.height = `${h}px`;
+      div.appendChild(f);
+    });
+    grid.appendChild(div);
+  }
+}
+
+function syncModeButtons() {
+  document.querySelectorAll('[data-view-mode]').forEach(b => {
+    const on = b.dataset.viewMode === GALLERY_MODE;
+    b.classList.toggle('is-on', on);
+    b.setAttribute('aria-pressed', String(on));
+  });
+}
+
+function setGalleryMode(mode) {
+  GALLERY_MODE = mode === '2' ? '2' : '1';
+  try { localStorage.setItem('gallery-view-mode', GALLERY_MODE); } catch (err) { /* navigation privée : pas de mémorisation */ }
+  syncModeButtons();
+  relayoutGallery();
+}
+
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-view-mode]');
+  if (b) setGalleryMode(b.dataset.viewMode);
+});
+window.addEventListener('resize', () => { if (GALLERY_MODE === '2') relayoutGallery(); });
 
 async function pageGallery() {
   const id = Number(qs('id'));
@@ -573,7 +693,7 @@ async function pageGallery() {
 
   $('#photo-grid').innerHTML = photos.length
     ? photos.map((p, i) => `
-        <figure class="photo">
+        <figure class="photo" data-idx="${i}" data-id="${p.id}">
           ${gallery.canDownload ? `<label class="dl-check"><input type="checkbox" name="dl" value="${p.id}" aria-label="Sélectionner ${esc(p.title)}"></label>` : ''}
           <button class="thumb-btn" data-lb="${i}" aria-label="Agrandir ${esc(p.title)}">
             <div class="thumb" style="${p.thumbUrl ? `background-image:url('${p.thumbUrl}');background-size:cover;background-position:center` : ''}"></div>
@@ -588,6 +708,10 @@ async function pageGallery() {
         </figure>`).join('')
     : '<p class="muted">Aucune photo pour le moment.</p>';
 
+  GALLERY_PHOTOS = photos;
+  $('#view-modes').hidden = !photos.length;
+  syncModeButtons();
+  relayoutGallery();
   registerLightbox(photos);
 
   document.querySelectorAll('[data-tools]').forEach(btn => btn.addEventListener('click', () => openToolsModal(photos[Number(btn.dataset.tools)])));
@@ -706,7 +830,7 @@ async function pageContests() {
     ? contests.map(c => `
         <a class="card gallery-link" href="/pages/concours.html?id=${c.id}">
           <h2>${esc(c.title)}</h2>
-          <p class="muted">${esc(c.status)} · ${c.juryCount} juré(s)
+          <p class="muted">${esc(CONTEST_STATUS_LABELS[c.status] || c.status)}
             ${c.juror ? ' · vous êtes juré' : ''}${c.member ? ' · vous êtes membre' : ''}</p>
         </a>`).join('')
     : '<p class="muted">Aucun concours.</p>';
@@ -729,7 +853,6 @@ async function pageContest() {
   $('#contest-title').textContent = contest.title;
 
   const options = [
-    `${contest.juryCount} juré(s)`,
     contest.maxPhotos ? `${contest.maxPhotos} photo(s) max par participant` : 'photos illimitées par participant',
     contest.notesVisibility === 'pendant' ? 'notes visibles pendant' : 'notes visibles à la fin',
   ];
@@ -765,7 +888,7 @@ async function pageContest() {
   await renderContestActions(contest, id);
   renderPhotos(contest, photos);
   // Moyennes et classements : seulement quand les notes sont visibles (réglage du concours)
-  if (contest.notesVisible) {
+  if (contest.notesVisible && !contest.me.juror) {
     $('#ranking-block').hidden = false;
     await renderRanking(id);
   } else {
@@ -793,8 +916,6 @@ async function renderContestEditor(contest, id) {
       ${draft ? '' : '<p class="muted">Le concours est ouvert : seuls les membres invités, les jurés et la visibilité des notes peuvent être modifiés.</p>'}
       <form id="contest-edit-form">
         <div class="field"><label>Titre</label><input name="title" value="${esc(contest.title)}" required></div>
-        <div class="field"><label>Nombre de jurés (1 à 20)</label>
-          <input name="juryCount" type="number" min="1" max="20" value="${contest.juryCount}"${draft ? '' : ' disabled'}></div>
         <div class="field"><label>Visibilité des notes</label>
           <select name="notesVisibility">
             <option value="fin"${contest.notesVisibility === 'fin' ? ' selected' : ''}>À la fin du concours</option>
@@ -819,7 +940,6 @@ async function renderContestEditor(contest, id) {
       memberIds: pick('members'),
     };
     if (draft) {
-      body.juryCount = Number(field(form, 'juryCount').value);
       body.jurorIds = pick('jurors');
     }
     try {
@@ -832,112 +952,149 @@ async function renderContestEditor(contest, id) {
   });
 }
 
-// Filtre et tri de la liste des photos selon MES notes. Choix conservés pendant la session de page.
-let PHOTO_FILTER = 'toutes'; // toutes | notees | non_notees
-let PHOTO_SORT = 'ordre';    // ordre | desc | asc  (photos non notées toujours en fin de liste)
+// ---------- Photos d'un concours : notes, filtre et tri par note, anonymat pour les jurés ----------
+// Filtre : une ou plusieurs notes (« none » = non notées). Tri : sur MA note. Partagés avec la visionneuse.
+let NOTE_FILTER = new Set();
+let NOTE_SORT = null; // null | 'asc' | 'desc'
+let CONTEST_VIEW = null; // { contest, photos } de la page courante
 
-function hasMyScore(p) {
-  return p.myScore !== null && p.myScore !== undefined;
-}
+const hasMyScore = p => p.myScore !== null && p.myScore !== undefined;
 
-function filterAndSortPhotos(photos) {
-  let list = photos.filter(p => {
-    if (PHOTO_FILTER === 'notees') return hasMyScore(p);
-    if (PHOTO_FILTER === 'non_notees') return !hasMyScore(p);
-    return true;
-  });
-  if (PHOTO_SORT !== 'ordre') {
-    const dir = PHOTO_SORT === 'desc' ? -1 : 1;
-    list = list.slice().sort((a, b) => {
-      if (!hasMyScore(a) || !hasMyScore(b)) return hasMyScore(a) === hasMyScore(b) ? 0 : (hasMyScore(a) ? -1 : 1);
+// Photos affichées : filtre puis tri ; les photos non notées restent en fin de liste
+function viewPhotos(photos) {
+  let list = photos.slice();
+  if (NOTE_FILTER.size) list = list.filter(p => NOTE_FILTER.has(hasMyScore(p) ? String(p.myScore) : 'none'));
+  if (NOTE_SORT) {
+    const dir = NOTE_SORT === 'desc' ? -1 : 1;
+    list.sort((a, b) => {
+      if (hasMyScore(a) !== hasMyScore(b)) return hasMyScore(a) ? -1 : 1;
+      if (!hasMyScore(a)) return 0;
       return dir * (a.myScore - b.myScore);
     });
   }
   return list;
 }
 
+// Filtre par note : cases de 0 à 20 et « non notée », plusieurs possibles
+function noteFilterHtml() {
+  const values = [...Array(21).keys()].map(String).concat(['none']);
+  const summary = NOTE_FILTER.size ? `Filtrer par note (${NOTE_FILTER.size})` : 'Filtrer par note';
+  return `<details class="note-filter">
+      <summary class="note-filter-summary">${summary}</summary>
+      <div class="note-filter-grid">${values.map(v => `<label class="check"><input type="checkbox" data-note-filter="${v}"${NOTE_FILTER.has(v) ? ' checked' : ''}> ${v === 'none' ? 'Non notée' : v}</label>`).join('')}</div>
+      <p class="inline"><button type="button" class="secondary" data-note-filter-clear>Effacer le filtre</button></p>
+    </details>`;
+}
+
+// Boutons de tri par note (croissant, décroissant), au-dessus de la colonne des notes
+const sortButtonsHtml = () => `<span class="sort-btns">
+    <button type="button" class="sort-btn" data-sort="asc" title="Note croissante" aria-label="Note croissante">▲</button>
+    <button type="button" class="sort-btn" data-sort="desc" title="Note décroissante" aria-label="Note décroissante">▼</button>
+  </span>`;
+
+// Met à jour les commandes de tri et de filtre affichées (tableau et visionneuse)
+function syncNoteUI() {
+  // Valeurs présentes parmi les photos du concours : les autres sont estompées (mais restent cochables)
+  const present = new Set(CONTEST_VIEW ? CONTEST_VIEW.photos.map(p => (hasMyScore(p) ? String(p.myScore) : 'none')) : []);
+  document.querySelectorAll('[data-note-filter]').forEach(cb => {
+    cb.checked = NOTE_FILTER.has(cb.dataset.noteFilter);
+    cb.closest('label').classList.toggle('is-absent', !present.has(cb.dataset.noteFilter));
+  });
+  document.querySelectorAll('.note-filter-summary').forEach(s => {
+    s.textContent = NOTE_FILTER.size ? `Filtrer par note (${NOTE_FILTER.size})` : 'Filtrer par note';
+  });
+  document.querySelectorAll('[data-sort]').forEach(b => b.classList.toggle('is-on', b.dataset.sort === NOTE_SORT));
+}
+
+// Message sous la saisie (tableau et visionneuse)
+function flashScore(text, ok = false) {
+  document.querySelectorAll('.score-msg').forEach(el => say(el, text, ok));
+}
+
+// Enregistre une note (entier de 0 à 20) ; vider la case retire la note : la photo redevient « non notée »
+async function saveScore(photoId, raw, input) {
+  const text = String(raw).trim();
+  const p = CONTEST_VIEW.photos.find(x => x.id === photoId);
+  const hadScore = Boolean(p) && hasMyScore(p);
+  input.disabled = true;
+  try {
+    if (text === '') {
+      if (!hadScore) return redrawContest();
+      await api(`/contests/${CONTEST_VIEW.contest.id}/scores/${photoId}`, { method: 'DELETE' });
+      p.myScore = null;
+      flashScore('Note supprimée : photo non notée.', true);
+    } else {
+      const n = Number(text);
+      if (!/^\d+$/.test(text) || n < 0 || n > 20) {
+        input.classList.add('is-dirty');
+        return flashScore('La note doit être un nombre entier entre 0 et 20.');
+      }
+      await api(`/contests/${CONTEST_VIEW.contest.id}/scores`, { method: 'POST', body: { photoId, value: n } });
+      if (p) p.myScore = n;
+      flashScore('Note enregistrée.', true);
+    }
+    redrawContest();
+  } catch (err) {
+    input.classList.add('is-dirty');
+    flashScore(err.message);
+  } finally {
+    input.disabled = false;
+  }
+}
+
+function redrawContest() {
+  if (CONTEST_VIEW) drawPhotoTable(CONTEST_VIEW.contest, CONTEST_VIEW.photos);
+}
+
 function renderPhotos(contest, photos) {
-  // Filtre et tri utiles à qui note (membre ou juré)
-  const canFilter = (contest.me.member || contest.me.juror) && photos.length > 0;
+  CONTEST_VIEW = { contest, photos };
+  // Filtre par note : utile au juré, qui note
+  const canFilter = Boolean(contest.me.juror) && photos.length > 0;
   $('#contest-photos').innerHTML = photos.length
-    ? `${canFilter ? `
-         <div class="inline photo-tools">
-           <label>Afficher <select id="photo-filter">
-             <option value="toutes">toutes les photos</option>
-             <option value="notees">notées par moi</option>
-             <option value="non_notees">non notées par moi</option>
-           </select></label>
-           <label>Trier par <select id="photo-sort">
-             <option value="ordre">ordre d’inscription</option>
-             <option value="desc">ma note, décroissante</option>
-             <option value="asc">ma note, croissante</option>
-           </select></label>
-         </div>` : ''}
+    ? `${canFilter ? `<div class="note-tools">${noteFilterHtml()}</div>` : ''}
        <div id="photo-table"></div>
-       <p id="score-msg" class="muted" role="status"></p>`
+       <p class="score-msg muted" role="status"></p>`
     : '<p class="muted">Aucune photo inscrite pour le moment.</p>';
   if (!photos.length) return;
-
-  if (canFilter) {
-    $('#photo-filter').value = PHOTO_FILTER;
-    $('#photo-sort').value = PHOTO_SORT;
-    $('#photo-filter').addEventListener('change', e => { PHOTO_FILTER = e.target.value; drawPhotoTable(contest, photos); });
-    $('#photo-sort').addEventListener('change', e => { PHOTO_SORT = e.target.value; drawPhotoTable(contest, photos); });
-  }
-
-  // Délégation : le tableau est redessiné à chaque filtre ou tri
-  $('#photo-table').addEventListener('click', async e => {
-    const btn = e.target.closest('[data-score]');
-    if (!btn) return;
-    const photoId = Number(btn.dataset.score);
-    const value = $(`#photo-table [data-photo="${photoId}"]`).value;
-    try {
-      await api(`/contests/${contest.id}/scores`, { method: 'POST', body: { photoId, value: Number(value) } });
-      say($('#score-msg'), 'Note enregistrée.', true);
-      // Moyennes et classements recalculés après chaque vote
-      await pageContest();
-    } catch (err) {
-      say($('#score-msg'), err.message);
-    }
-  });
-
   drawPhotoTable(contest, photos);
 }
 
 function drawPhotoTable(contest, photos) {
-  // Une colonne par juré : la mienne (si je suis juré) reçoit ma saisie ; les autres, les notes visibles
   const jurors = Array.isArray(contest.jurors) ? contest.jurors : [];
-  const canScore = contest.me.canScore;
-  const list = filterAndSortPhotos(photos);
-  // Les vignettes ouvrent la visionneuse dans l'ordre affiché
-  registerLightbox(list);
+  // Juré : photos anonymes et seulement ma note. Les autres voient les notes visibles.
+  const anonymous = Boolean(contest.me.juror);
+  const canScore = Boolean(contest.me.canScore);
+  const list = viewPhotos(photos);
+  registerLightbox(list, { anonymous, canScore });
 
-  // Une note par personne et par photo : une fois notée, la note reste affichée sans modification possible
   const rows = list.map((p, i) => {
-    const ownPhoto = p.ownerId === ME.id;
-    const hasScore = hasMyScore(p);
-    let scoreCell = hasScore ? p.myScore : '—';
-    if (canScore && !ownPhoto) {
-      scoreCell = `<input type="number" min="0" max="20" step="0.5" value="${hasScore ? p.myScore : ''}" data-photo="${p.id}" style="width:80px"> <button data-score="${p.id}">${hasScore ? 'Modifier' : 'Noter'}</button>`;
-    }
     const thumb = p.thumbUrl
       ? `<button class="thumb-btn" data-lb="${i}" aria-label="Agrandir ${esc(p.title)}"><div class="thumb mini" style="background-image:url('${p.thumbUrl}');background-size:cover"></div></button>`
       : '<div class="thumb mini"></div>';
-    return `
-      <tr>
-        <td>${thumb}</td>
-        <td>${esc(p.title)}<br><small class="muted">${esc(p.author)}</small></td>
-        ${contest.notesVisible ? `<td>${p.juryAvg ?? '—'}</td>` : ''}
-        ${jurors.map(j => `<td>${j.id === ME.id ? scoreCell : (p.jurorScores && p.jurorScores[j.id] != null ? p.jurorScores[j.id] : '—')}</td>`).join('')}
-      </tr>`;
+    const info = `${esc(p.title)}${p.author ? `<br><small class="muted">${esc(p.author)}</small>` : ''}`;
+    let mine = hasMyScore(p) ? p.myScore : '—';
+    if (canScore && p.ownerId !== ME.id) {
+      mine = `<input type="number" min="0" max="20" step="1" inputmode="numeric" value="${hasMyScore(p) ? p.myScore : ''}" data-photo="${p.id}" aria-label="Ma note pour ${esc(p.title)}">`;
+    }
+    const cells = anonymous
+      ? `<td>${mine}</td>`
+      : `${contest.notesVisible ? `<td>${p.juryAvg ?? '—'}</td>` : ''}${jurors.map(j => `<td>${j.id === ME.id ? mine : (p.jurorScores && p.jurorScores[j.id] != null ? p.jurorScores[j.id] : '—')}</td>`).join('')}`;
+    const sel = COMPARE_IDS.includes(p.id);
+    const full = !sel && COMPARE_IDS.length >= COMPARE_MAX;
+    return `<tr><td>${thumb}<label class="cmp-select"><input type="checkbox" data-compare="${p.id}"${sel ? ' checked' : ''}${full ? ' disabled' : ''}> Comparer</label></td><td>${info}</td>${cells}</tr>`;
   }).join('');
 
-  // Les colonnes de moyennes n'existent que lorsque les notes sont visibles
+  const head = anonymous
+    ? `<th></th><th>Photo</th><th>Ma note ${sortButtonsHtml()}</th>`
+    : `<th></th><th>Photo</th>${contest.notesVisible ? '<th>Moyenne jury</th>' : ''}${jurors.map(j => `<th>${esc(j.displayName)}</th>`).join('')}`;
+
   $('#photo-table').innerHTML = list.length
-    ? `<div style="overflow-x:auto"><table>
-         <thead><tr><th></th><th>Photo</th>${contest.notesVisible ? '<th>Moyenne jury</th>' : ''}${jurors.map(j => `<th>${esc(j.displayName)}</th>`).join('')}</tr></thead>
-         <tbody>${rows}</tbody></table></div>`
+    ? `<div style="overflow-x:auto"><table><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`
     : '<p class="muted">Aucune photo ne correspond à ce filtre.</p>';
+  syncNoteUI();
+  renderCompareBar();
+  refreshCompare();
+  if (LB_REFRESH) LB_REFRESH();
 }
 
 async function renderRanking(contestId) {
@@ -1109,7 +1266,7 @@ TAB_LOADERS.users = async () => {
 };
 
 // ---------- Onglet Galeries (administration) ----------
-const GALLERY_VISIBILITY_LABELS = { public: 'Public', membres: 'Membres', concours: 'Concours', jury: 'Jury', admin: 'Admin', personne: 'Personne' };
+const GALLERY_VISIBILITY_LABELS = { public: 'Public', membres: 'Membres', admin: 'Admin', personne: 'Personne' };
 const GALLERY_UPLOAD_LABELS = { proprietaire: 'Propriétaire', membres: 'Tous les membres' };
 
 // Fenêtre modale. `text` est du HTML : échapper les données. onConfirm(password) peut être async ;
@@ -1404,7 +1561,9 @@ TAB_LOADERS.galleries = async (flash = null) => {
 };
 
 // ---------- Onglet Concours (administration) ----------
-const CONTEST_STATUS_LABELS = { brouillon: 'Brouillon', ouvert: 'Ouvert', clos: 'Clos' };
+const CONTEST_STATUS_LABELS = { brouillon: 'Brouillon', ouvert: 'Ouvert', pause: 'En pause', clos: 'Clos', archive: 'Archivé' };
+// Statuts proposés dans la liste déroulante : le statut actuel et son ou ses voisins autorisés
+const CONTEST_CHOICES = { brouillon: ['brouillon', 'ouvert'], ouvert: ['ouvert', 'pause', 'clos'], pause: ['pause', 'ouvert', 'clos'], clos: ['clos', 'ouvert', 'archive'], archive: ['archive'] };
 const CONTEST_NEXT_STATUS = { brouillon: 'ouvert', ouvert: 'clos' };
 const CONTEST_NOTES_LABELS = { fin: 'À la fin', pendant: 'Pendant' };
 const CONTEST_PAGE_SIZES = [10, 20, 50, 100];
@@ -1475,7 +1634,7 @@ TAB_LOADERS.contests = async (flash = null) => {
   const byId = new Map(contests.map(c => [c.id, c]));
   const select = (name, options, selected, disabled) => `<select name="${name}"${disabled ? ' disabled' : ''}>${options
     .map(([v, l]) => `<option value="${v}"${v === selected ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
-  const statusOptions = c => [c.status, CONTEST_NEXT_STATUS[c.status]].filter(Boolean).map(s => [s, CONTEST_STATUS_LABELS[s]]);
+  const statusOptions = c => CONTEST_CHOICES[c.status].map(s => [s, CONTEST_STATUS_LABELS[s]]);
   const countLabel = (m, j) => `${m} membre(s) · ${j} juré(s)`;
   const dateField = (name, iso, disabled) => `<input type="datetime-local" name="${name}" value="${toLocalInput(iso)}"${disabled ? ' disabled' : ''}>`;
   const notesOptions = Object.entries(CONTEST_NOTES_LABELS);
@@ -1487,7 +1646,6 @@ TAB_LOADERS.contests = async (flash = null) => {
       <h2>Nouveau concours</h2>
       <form id="con-form">
         <div class="field"><label for="con-f-title">Titre</label><input id="con-f-title" name="title" maxlength="120" required></div>
-        <div class="field"><label for="con-f-jury">Nombre de jurés (1 à 20)</label><input id="con-f-jury" name="juryCount" type="number" min="1" max="20" value="2" required></div>
         <div class="field"><label for="con-f-notes">Visibilité des notes</label><select id="con-f-notes" name="notesVisibility">${notesOptions.map(([v, l]) => `<option value="${v}"${v === 'fin' ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></div>
         <div class="field"><label for="con-f-quota">Photos maximum par participant (facultatif)</label><input id="con-f-quota" name="maxPhotos" type="number" min="1" max="1000" step="1" placeholder="Illimité"></div>
         <div class="field"><label for="con-f-opens">Ouverture automatique (facultatif)</label><input id="con-f-opens" name="opensAt" type="datetime-local"></div>
@@ -1503,15 +1661,15 @@ TAB_LOADERS.contests = async (flash = null) => {
     </section>
     <p id="contests-msg" class="muted" role="status"></p>
     ${contests.length ? `<div class="table-wrap"><table>
-      <thead><tr><th>Titre</th><th>Statut</th><th>Jurés</th><th>Visibilité des notes</th><th>Ouverture</th><th>Clôture</th><th>Photos max / participant</th><th>Participants</th><th>Photos</th><th>Galerie</th><th></th></tr></thead>
+      <thead><tr><th></th><th>Titre</th><th>Statut</th><th>Visibilité des notes</th><th>Ouverture</th><th>Clôture</th><th>Photos max / participant</th><th>Participants</th><th>Photos</th><th></th></tr></thead>
       <tbody>${contests.map(c => {
-        const closed = c.status === 'clos';
+        const closed = c.status === 'clos' || c.status === 'archive';
         const draft = c.status === 'brouillon';
         return `
-        <tr data-contest="${c.id}">
+        <tr data-contest="${c.id}"${c.status === 'archive' ? ' class="is-archived"' : ''}>
+          <td class="drag-handle" title="Glisser pour changer l'ordre d'affichage">⋮⋮</td>
           <td><input name="title" value="${esc(c.title)}"${closed ? ' disabled' : ''}></td>
-          <td>${select('status', statusOptions(c), c.status, closed)}</td>
-          <td><input type="number" name="juryCount" min="1" max="20" step="1" value="${c.juryCount}" style="width:5em"${draft ? '' : ' disabled'}></td>
+          <td>${select('status', statusOptions(c), c.status, false)}</td>
           <td>${select('notesVisibility', notesOptions, c.notesVisibility, closed)}</td>
           <td>${dateField('opensAt', c.opensAt, closed)}</td>
           <td>${dateField('closesAt', c.closesAt, closed)}</td>
@@ -1521,11 +1679,7 @@ TAB_LOADERS.contests = async (flash = null) => {
             <input type="hidden" name="participants" value="${esc(participantsValue(c.memberIds, c.jurorIds))}">
           </td>
           <td>${c.photoCount}</td>
-          <td><a href="/pages/galerie.html?id=${c.galleryId}">Voir la galerie</a></td>
-          <td>
-            ${closed && c.galleryKind === 'concours' ? `<button type="button" class="secondary" data-convert="${c.id}">Convertir en galerie</button>` : ''}
-            <button type="button" class="secondary" data-del-contest="${c.id}">Supprimer</button>
-          </td>
+          <td><button type="button" class="secondary" data-menu="${c.id}" aria-label="Actions du concours">…</button></td>
         </tr>`;
       }).join('')}
       </tbody></table></div>` : '<p class="muted">Aucun concours.</p>'}
@@ -1574,11 +1728,45 @@ TAB_LOADERS.contests = async (flash = null) => {
 
   // Valeurs enregistrées de chaque ligne : référence pour repérer les modifications
   const saved = new Map(rowEls().map(r => [Number(r.dataset.contest), changeValues(r)]));
+  // Ordre d'affichage (glisser-déposer) : l'ordre du tableau est celui des concours sur le site ; les archivés restent en bas
+  const orderKey = () => rowEls().map(r => Number(r.dataset.contest)).join(',');
+  let savedOrder = orderKey();
+  const groupOf = r => (r.classList.contains('is-archived') ? 'archived' : 'shown');
+  let dragged = null;
+  panel.querySelectorAll('.drag-handle').forEach(handle => {
+    const row = handle.closest('tr');
+    handle.addEventListener('mousedown', () => { row.draggable = true; });
+    row.addEventListener('mouseup', () => { row.draggable = false; });
+    row.addEventListener('dragstart', e => {
+      dragged = row;
+      row.classList.add('dragging');
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', row.dataset.contest);
+    });
+    row.addEventListener('dragover', e => {
+      if (!dragged || dragged === row || groupOf(dragged) !== groupOf(row)) return;
+      e.preventDefault();
+      const box = row.getBoundingClientRect();
+      row.parentNode.insertBefore(dragged, e.clientY > box.top + box.height / 2 ? row.nextSibling : row);
+    });
+    row.addEventListener('dragend', () => {
+      row.draggable = false;
+      row.classList.remove('dragging');
+      dragged = null;
+      refreshSaveBar();
+      renderPage();
+    });
+  });
   const rowChanged = r => !sameValues(changeValues(r), saved.get(Number(r.dataset.contest)));
 
   // Enregistrement : une requête par concours modifié. Les paramètres figés (concours ouvert ou clos) ne sont pas envoyés.
   const saveContests = async () => {
     try {
+      // Ordre d'affichage modifié par glisser-déposer : enregistré avec les concours
+      if (orderKey() !== savedOrder) {
+        await api('/admin/contests/order', { method: 'PUT', body: { ids: rowEls().map(r => Number(r.dataset.contest)) } });
+        savedOrder = orderKey();
+      }
       for (const r of rowEls().filter(rowChanged)) {
         const c = byId.get(Number(r.dataset.contest));
         const v = name => r.querySelector(`[name="${name}"]`);
@@ -1586,7 +1774,6 @@ TAB_LOADERS.contests = async (flash = null) => {
         const body = {};
         if (v('title').value !== c.title) body.title = v('title').value;
         if (v('status').value !== c.status) body.status = v('status').value;
-        if (draft && Number(v('juryCount').value) !== c.juryCount) body.juryCount = Number(v('juryCount').value);
         if (v('notesVisibility').value !== c.notesVisibility) body.notesVisibility = v('notesVisibility').value;
         if (v('maxPhotos').value !== String(c.maxPhotos ?? '')) body.maxPhotos = v('maxPhotos').value === '' ? null : Number(v('maxPhotos').value);
         if (v('opensAt').value !== toLocalInput(c.opensAt)) body.opensAt = fromLocalInput(v('opensAt').value);
@@ -1605,7 +1792,7 @@ TAB_LOADERS.contests = async (flash = null) => {
     }
   };
   trackChanges(panel, {
-    isDirty: () => rowEls().some(rowChanged),
+    isDirty: () => orderKey() !== savedOrder || rowEls().some(rowChanged),
     save: saveContests,
     cancel: () => TAB_LOADERS.contests({ text: 'Modifications annulées.', ok: true }),
   });
@@ -1630,7 +1817,6 @@ TAB_LOADERS.contests = async (flash = null) => {
         method: 'POST',
         body: {
           title: f.elements.title.value,
-          juryCount: Number(f.elements.juryCount.value),
           notesVisibility: f.elements.notesVisibility.value,
           maxPhotos: quota === '' ? null : Number(quota),
           opensAt: fromLocalInput(f.elements.opensAt.value),
@@ -1657,23 +1843,67 @@ TAB_LOADERS.contests = async (flash = null) => {
     refreshSaveBar();
   }));
 
-  // Conversion d'un concours clos en galerie classique
-  panel.querySelectorAll('[data-convert]').forEach(btn => btn.addEventListener('click', async () => {
-    if (rowEls().some(rowChanged)) return say(msg, 'Enregistre ou annule les modifications avant de convertir.');
-    const c = byId.get(Number(btn.dataset.convert));
+  // Actions d'un concours (menu « … ») : ouvrir, clôturer, voir la galerie, transformer en galerie standard, supprimer.
+  // Chaque action passe après l'enregistrement des modifications en attente.
+  const convertContest = async c => {
     const done = await askModal({
-      title: 'Convertir en galerie classique ?',
-      text: `<p>Le concours <strong>${esc(c.title)}</strong> est clos. Sa galerie et ses photos restent, et deviennent une galerie classique. Le concours n'apparaît plus dans l'onglet Concours du site ; ses notes restent archivées.</p>`,
-      confirmLabel: 'Convertir',
+      title: 'Transformer en galerie standard ?',
+      text: `<p>Le concours <strong>${esc(c.title)}</strong> devient une galerie standard. Sa galerie et ses photos restent.</p>
+        <ul>
+          <li>Le concours n'apparaîtra plus dans l'onglet Concours, et ses notes ne seront plus affichées comme un concours.</li>
+          <li><strong>Cette action est irréversible : il n'y a aucun retour possible vers un concours.</strong></li>
+        </ul>`,
+      confirmLabel: 'Transformer définitivement',
+      danger: true,
       onConfirm: async () => { await api(`/contests/${c.id}/convert`, { method: 'POST' }); },
     });
-    if (done) TAB_LOADERS.contests({ text: 'Galerie convertie.', ok: true });
-  }));
+    if (done) TAB_LOADERS.contests({ text: 'Galerie transformée.', ok: true });
+  };
+  const setContestStatus = async (c, status) => {
+    const copy = {
+      'brouillon>ouvert': {
+        title: 'Ouvrir le concours ?', confirm: 'Ouvrir', done: 'Concours ouvert.',
+        text: `<p>Le concours <strong>${esc(c.title)}</strong> s'ouvre : les membres invités peuvent déposer leurs photos, et les jurés noter.</p>`,
+      },
+      'ouvert>pause': {
+        title: 'Mettre le concours en pause ?', confirm: 'Mettre en pause', done: 'Concours mis en pause.',
+        text: `<p>Le concours <strong>${esc(c.title)}</strong> est mis en pause : plus aucun dépôt ni aucune note jusqu'à sa reprise.</p>`,
+      },
+      'pause>ouvert': {
+        title: 'Reprendre le concours ?', confirm: 'Reprendre', done: 'Concours repris.',
+        text: `<p>Le concours <strong>${esc(c.title)}</strong> reprend : les dépôts et les notes sont de nouveau possibles.</p>`,
+      },
+      'ouvert>clos': {
+        title: 'Clôturer le concours ?', confirm: 'Clôturer', done: 'Concours clôturé.',
+        text: `<p>Le concours <strong>${esc(c.title)}</strong> se clôt : plus aucun dépôt ni aucune note. Les notes deviennent visibles.</p>`,
+      },
+      'pause>clos': {
+        title: 'Clôturer le concours ?', confirm: 'Clôturer', done: 'Concours clôturé.',
+        text: `<p>Le concours <strong>${esc(c.title)}</strong> se clôt : plus aucun dépôt ni aucune note. Les notes deviennent visibles.</p>`,
+      },
+      'clos>ouvert': {
+        title: 'Rouvrir le concours ?', confirm: 'Rouvrir', done: 'Concours rouvert.',
+        text: `<p>Le concours <strong>${esc(c.title)}</strong> se rouvre : les dépôts et les notes sont de nouveau possibles. Si une date de clôture automatique est passée, elle est retirée.</p>`,
+      },
+      'clos>archive': {
+        title: 'Archiver le concours ?', confirm: 'Archiver définitivement', done: 'Concours archivé.', danger: true,
+        text: `<p>Le concours <strong>${esc(c.title)}</strong> ne sera plus affiché sur le site. Il reste visible dans l'administration, en bas de la liste, avec toutes ses données.</p>
+          <ul><li><strong>Cette action est irréversible : un concours archivé ne peut plus être désarchivé.</strong></li></ul>`,
+      },
+    };
+    const info = copy[`${c.status}>${status}`];
+    if (!info) return say(msg, 'Changement de statut impossible.');
+    const done = await askModal({
+      title: info.title,
+      text: info.text,
+      confirmLabel: info.confirm,
+      danger: Boolean(info.danger),
+      onConfirm: async () => { await api(`/contests/${c.id}`, { method: 'PATCH', body: { status } }); },
+    });
+    if (done) TAB_LOADERS.contests({ text: info.done, ok: true });
+  };
 
-  // Suppression : demande d'abord de tout enregistrer, puis avertissement et mot de passe
-  panel.querySelectorAll('[data-del-contest]').forEach(btn => btn.addEventListener('click', async () => {
-    if (rowEls().some(rowChanged)) return say(msg, 'Enregistre ou annule les modifications avant de supprimer un concours.');
-    const c = byId.get(Number(btn.dataset.delContest));
+  const deleteContest = async c => {
     const text = c.galleryKind === 'concours'
       ? `<p>Le concours <strong>${esc(c.title)}</strong> va être supprimé définitivement.</p>
          <ul>
@@ -1699,73 +1929,150 @@ TAB_LOADERS.contests = async (flash = null) => {
       },
     });
     if (removed) TAB_LOADERS.contests({ text: 'Concours supprimé.', ok: true });
+  };
+
+  panel.querySelectorAll('[data-menu]').forEach(btn => btn.addEventListener('click', () => {
+    if (rowEls().some(rowChanged)) return say(msg, 'Enregistre ou annule les modifications avant de modifier un concours.');
+    const c = byId.get(Number(btn.dataset.menu));
+    const items = [];
+    if (c.status === 'brouillon') items.push(['Ouvrir le concours', 'open']);
+    if (c.status === 'ouvert') items.push(['Mettre en pause', 'pause'], ['Clôturer le concours', 'close']);
+    if (c.status === 'pause') items.push(['Reprendre le concours', 'open'], ['Clôturer le concours', 'close']);
+    items.push(['Voir la galerie', 'gallery']);
+    if (c.status === 'clos') items.push(['Rouvrir le concours', 'open'], ['Archiver le concours', 'archive']);
+    if ((c.status === 'clos' || c.status === 'archive') && c.galleryKind === 'concours') items.push(['Transformer en galerie standard', 'convert']);
+    items.push(['Supprimer le concours', 'delete']);
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay';
+    overlay.innerHTML = `<div class="modal-box" role="dialog" aria-modal="true" aria-label="Actions du concours">
+        <h2>${esc(c.title)}</h2>
+        <div class="menu-list">${items.map(([label, act]) => act === 'gallery'
+          ? `<a href="/pages/galerie.html?id=${c.galleryId}" data-act="gallery">${esc(label)}</a>`
+          : `<button type="button" data-act="${act}"${act === 'delete' ? ' class="danger-item"' : ''}>${esc(label)}</button>`).join('')}</div>
+        <p class="inline"><button type="button" class="secondary" data-act="close-menu">Fermer</button></p>
+      </div>`;
+    document.body.appendChild(overlay);
+    const close = () => { document.removeEventListener('keydown', onKey); overlay.remove(); };
+    const onKey = e => { if (e.key === 'Escape') close(); };
+    document.addEventListener('keydown', onKey);
+    overlay.addEventListener('click', e => {
+      if (e.target === overlay) return close();
+      const b = e.target.closest('[data-act]');
+      if (!b) return;
+      const act = b.dataset.act;
+      close();
+      if (act === 'open') setContestStatus(c, 'ouvert');
+      else if (act === 'close') setContestStatus(c, 'clos');
+      else if (act === 'pause') setContestStatus(c, 'pause');
+      else if (act === 'archive') setContestStatus(c, 'archive');
+      else if (act === 'convert') convertContest(c);
+      else if (act === 'delete') deleteContest(c);
+      // « gallery » : le lien suit son chemin normal ; « close-menu » : simple fermeture
+    });
   }));
 };
 
 
-TAB_LOADERS.roles = async () => {
-  const [{ roles }, { permissions }] = await Promise.all([
+// Droits sans fonctionnalité dans l'application : masqués de l'écran (ils restent dans la base)
+const HIDDEN_PERMISSIONS = ['contest:join', 'score:member', 'score:jury', 'invite:create'];
+
+TAB_LOADERS.roles = async (flash = null) => {
+  const [{ roles: allRoles }, { permissions: allPermissions }] = await Promise.all([
     api('/admin/roles'),
     api('/admin/permissions'),
   ]);
   const panel = document.querySelector('[data-panel="roles"]');
+  // Le webmaster a tous les droits par définition : il n'est pas affiché
+  const roles = allRoles.filter(r => r.name !== 'webmaster');
+  const permissions = allPermissions.filter(p => !HIDDEN_PERMISSIONS.includes(p.code));
+  // Rôles supprimables : même règle que le serveur (admin et visiteur sont protégés)
+  const deletable = r => !['admin', 'visiteur'].includes(r.name);
+
   panel.innerHTML = `
+    <p class="muted">Cochez les droits de chaque rôle. Le webmaster a tous les droits par définition.</p>
     <p id="roles-msg" class="muted" role="status"></p>
-    ${roles.map(r => {
-      const isWebmaster = r.name === 'webmaster';
-      return `
-      <section class="card" data-role="${r.id}">
-        <h2>${esc(r.label)} <small class="muted">(${esc(r.name)})</small></h2>
-        <div class="field"><label>Libellé</label><input name="label" value="${esc(r.label)}"></div>
-        <div class="checks">${permissions.map(p => `
-          <label class="check"><input type="checkbox" name="perm" value="${p.code}"${r.permissions.includes(p.code) ? ' checked' : ''}${isWebmaster ? ' disabled' : ''}> ${esc(p.label)}</label>`).join('')}
-        </div>
-        <p class="inline">
-          ${isWebmaster ? '<span class="muted">Le rôle webmaster garde tous ses droits.</span>' : '<button data-save-role="' + r.id + '">Enregistrer</button> <button class="secondary" data-del-role="' + r.id + '">Supprimer</button>'}
-        </p>
-      </section>`;
-    }).join('')}
-    <button class="toggle" data-toggle="box-role">+ Nouveau rôle</button>
+    <div class="table-wrap"><table class="roles-table">
+      <thead><tr><th>Droit</th>${roles.map(r => `<th>${esc(r.label)}<br><small class="muted">${esc(r.name)}</small></th>`).join('')}</tr></thead>
+      <tbody>
+        <tr><td><strong>Libellé</strong></td>${roles.map(r => `<td><input name="label" data-role="${r.id}" value="${esc(r.label)}"></td>`).join('')}</tr>
+        ${permissions.map(p => `<tr>
+          <td>${esc(p.label)}</td>
+          ${roles.map(r => `<td><input type="checkbox" name="perm" data-role="${r.id}" value="${esc(p.code)}"${r.permissions.includes(p.code) ? ' checked' : ''}></td>`).join('')}
+        </tr>`).join('')}
+      </tbody>
+    </table></div>
+    <p class="inline">${roles.filter(deletable).map(r => `<button type="button" class="secondary" data-del-role="${r.id}">Supprimer « ${esc(r.label)} »</button>`).join(' ')}</p>
+    <button type="button" class="toggle" data-toggle="box-role">+ Nouveau rôle</button>
     <section class="card" id="box-role" hidden>
-    <form id="new-role" class="inline">
-      <input name="name" placeholder="identifiant (ex. photographe)" required>
-      <input name="label" placeholder="libellé affiché" required>
-      <button type="submit">Créer</button>
-    </form>
+      <form id="new-role" class="inline">
+        <input name="name" placeholder="identifiant (ex. photographe)" required>
+        <input name="label" placeholder="libellé affiché" required>
+        <button type="submit">Créer</button>
+      </form>
     </section>`;
 
-  trackChanges(panel, { units: '[data-role]', saveSel: '[data-save-role]' });
-  panel.querySelectorAll('[data-save-role]').forEach(btn => btn.addEventListener('click', async () => {
-    const card = panel.querySelector(`[data-role="${btn.dataset.saveRole}"]`);
-    const body = {
-      label: card.querySelector('[name="label"]').value,
-      permissions: [...card.querySelectorAll('[name="perm"]:checked')].map(i => i.value),
-    };
+  const msg = $('#roles-msg');
+  if (flash) say(msg, flash.text, flash.ok);
+
+  // État enregistré de chaque rôle : libellé et droits affichés
+  const readState = roleId => ({
+    label: panel.querySelector(`input[name="label"][data-role="${roleId}"]`).value,
+    perms: [...panel.querySelectorAll(`input[name="perm"][data-role="${roleId}"]:checked`)].map(i => i.value).sort(),
+  });
+  const saved = new Map(roles.map(r => [r.id, readState(r.id)]));
+  const changedRoles = () => roles.filter(r => JSON.stringify(readState(r.id)) !== JSON.stringify(saved.get(r.id)));
+
+  // Enregistrement : une requête par rôle modifié. Les droits masqués sont conservés tels quels.
+  const saveRoles = async () => {
     try {
-      await api(`/admin/roles/${btn.dataset.saveRole}`, { method: 'PATCH', body });
-      card.dispatchEvent(new Event('saved', { bubbles: true }));
-      say($('#roles-msg'), 'Rôle enregistré.', true);
-    } catch (err) { say($('#roles-msg'), err.message); }
-  }));
+      for (const r of changedRoles()) {
+        const hidden = r.permissions.filter(code => HIDDEN_PERMISSIONS.includes(code));
+        const state = readState(r.id);
+        await api(`/admin/roles/${r.id}`, { method: 'PATCH', body: { label: state.label, permissions: [...hidden, ...state.perms] } });
+        saved.set(r.id, state);
+      }
+      TAB_LOADERS.roles({ text: 'Rôles enregistrés.', ok: true });
+    } catch (err) {
+      // Les rôles déjà enregistrés le restent ; les autres gardent leurs modifications
+      say(msg, err.message);
+    }
+  };
+  trackChanges(panel, {
+    isDirty: () => changedRoles().length > 0,
+    save: saveRoles,
+    cancel: () => TAB_LOADERS.roles({ text: 'Modifications annulées.', ok: true }),
+  });
+
+  // Suppression d'un rôle : refusée si des utilisateurs ou des invitations l'utilisent (le serveur le vérifie)
   panel.querySelectorAll('[data-del-role]').forEach(btn => btn.addEventListener('click', async () => {
-    if (!confirm('Supprimer ce rôle ?')) return;
-    try {
-      await api(`/admin/roles/${btn.dataset.delRole}`, { method: 'DELETE' });
-      TAB_LOADERS.roles();
-    } catch (err) { say($('#roles-msg'), err.message); }
+    if (changedRoles().length) return say(msg, 'Enregistre ou annule les modifications avant de supprimer un rôle.');
+    const r = roles.find(x => x.id === Number(btn.dataset.delRole));
+    const done = await askModal({
+      title: 'Supprimer ce rôle ?',
+      text: `<p>Le rôle <strong>${esc(r.label)}</strong> sera supprimé. Il ne doit être attribué à aucun utilisateur.</p>`,
+      confirmLabel: 'Supprimer',
+      danger: true,
+      onConfirm: async () => { await api(`/admin/roles/${r.id}`, { method: 'DELETE' }); },
+    });
+    if (done) TAB_LOADERS.roles({ text: 'Rôle supprimé.', ok: true });
   }));
-  $('#new-role').addEventListener('submit', async e => {
+
+  panel.querySelector('#new-role').addEventListener('submit', async e => {
     e.preventDefault();
-    const f = e.target.elements;
+    const f = e.target;
     try {
-      await api('/admin/roles', { method: 'POST', body: { name: f.namedItem('name').value, label: f.namedItem('label').value } });
-      TAB_LOADERS.roles();
-    } catch (err) { say($('#roles-msg'), err.message); }
+      await api('/admin/roles', { method: 'POST', body: { name: f.elements.name.value, label: f.elements.label.value } });
+      TAB_LOADERS.roles({ text: 'Rôle créé.', ok: true });
+    } catch (err) {
+      say(msg, err.message);
+    }
   });
 };
 
 TAB_LOADERS.visibility = async () => {
-  const [{ levels }, roles] = await Promise.all([api('/admin/visibility'), loadRoles()]);
+  const [{ levels }, allRoles] = await Promise.all([api('/admin/visibility'), loadRoles()]);
+  // Administrateur : toujours coché et grisé. Webmaster : colonne masquée (tous les droits).
+  const roles = allRoles.filter(r => r.name !== 'webmaster');
   const panel = document.querySelector('[data-panel="visibility"]');
   panel.innerHTML = `
     <p class="muted">Pour chaque niveau de visibilité, cochez les rôles qui voient les galeries concernées.</p>
@@ -1774,9 +2081,9 @@ TAB_LOADERS.visibility = async () => {
       <thead><tr><th>Niveau</th>${roles.map(r => `<th>${esc(r.label)}</th>`).join('')}<th></th></tr></thead>
       <tbody>${levels.map(l => `
         <tr data-level="${l.visibility}">
-          <td>${esc(l.visibility)}</td>
-          ${roles.map(r => `<td><input type="checkbox" name="role" value="${r.id}"${l.roleIds.includes(r.id) ? ' checked' : ''}></td>`).join('')}
-          <td><button class="secondary" data-save-level="${l.visibility}">Enregistrer</button></td>
+          <td>${esc(GALLERY_VISIBILITY_LABELS[l.visibility] || l.visibility)}</td>
+          ${roles.map(r => `<td><input type="checkbox" name="role" value="${r.id}"${(r.name === 'admin' || l.roleIds.includes(r.id)) ? ' checked' : ''}${(r.name === 'admin' || l.visibility === 'personne') ? ' disabled' : ''}></td>`).join('')}
+          <td>${l.visibility === 'personne' ? '<span class="muted">Aucun rôle : galerie masquée</span>' : '<button class="secondary" data-save-level="' + l.visibility + '">Enregistrer</button>'}</td>
         </tr>`).join('')}</tbody>
     </table></div>`;
 
@@ -2127,11 +2434,25 @@ async function pageAdmin() {
 // Les vignettes cliquables (data-lb="index") ouvrent l'aperçu dans la liste enregistrée par registerLightbox.
 let LB_ITEMS = [];
 
-function registerLightbox(items) {
-  LB_ITEMS = items.map(p => ({ id: p.id, title: p.title, ownerName: p.ownerName || null, previewUrl: p.previewUrl || null, fullUrl: p.fullUrl || null }));
+// Contexte de la visionneuse sur un concours, et rafraîchissement quand les notes ou les filtres changent
+let LB_CONTEXT = null;
+let LB_REFRESH = null;
+
+function registerLightbox(items, context = null) {
+  LB_CONTEXT = context;
+  LB_ITEMS = items.map(p => ({
+    id: p.id,
+    title: p.title,
+    ownerName: p.ownerName || null,
+    thumbUrl: p.thumbUrl || null,
+    previewUrl: p.previewUrl || null,
+    fullUrl: p.fullUrl || null,
+    score: hasMyScore(p) ? p.myScore : null,
+    ownPhoto: p.ownerId === ME.id,
+  }));
 }
 
-// Métadonnées affichées dans la visionneuse (panneau en haut à droite), mises en cache par photo
+// Métadonnées dans la visionneuse (panneau à droite de la photo), mises en cache par photo
 const lbInfoCache = new Map();
 
 function renderLightboxInfo(photoId, body, isCurrent) {
@@ -2152,9 +2473,11 @@ function renderLightboxInfo(photoId, body, isCurrent) {
   });
 }
 
+// Visionneuse. Sur un concours (LB_CONTEXT), elle reprend la note, le tri, le filtre et un bandeau de miniatures.
 function openLightbox(startIndex) {
   if (!LB_ITEMS.length) return;
   let current = startIndex;
+  const ctx = LB_CONTEXT;
   const overlay = document.createElement('div');
   overlay.className = 'lightbox';
   overlay.setAttribute('role', 'dialog');
@@ -2166,10 +2489,16 @@ function openLightbox(startIndex) {
         <span class="lb-author"></span>
       </span>
       <span class="lb-actions">
-        <button class="lb-small" data-lb-info title="Métadonnées" aria-expanded="false">ⓘ</button>
+        ${ctx && ctx.anonymous ? '' : '<button class="lb-small" data-lb-info title="Métadonnées" aria-expanded="false">ⓘ</button>'}
         <button class="lb-close" data-lb-close aria-label="Fermer">✕</button>
       </span>
     </div>
+    ${ctx ? `<div class="lb-tools">
+      ${noteFilterHtml()}
+      ${sortButtonsHtml()}
+      ${ctx.canScore ? '<label class="lb-note">Ma note <input type="number" min="0" max="20" step="1" inputmode="numeric" class="lb-note-input" data-lb-note aria-label="Ma note"></label>' : ''}
+      <span class="score-msg muted" role="status"></span>
+    </div>` : ''}
     <div class="lb-main">
       <div class="lb-stage">
         <button class="lb-nav" data-lb-prev aria-label="Photo précédente">‹</button>
@@ -2180,7 +2509,8 @@ function openLightbox(startIndex) {
         <p class="lb-info-head"><strong>Métadonnées</strong></p>
         <div class="lb-info-body"></div>
       </aside>
-    </div>`;
+    </div>
+    ${ctx ? '<div class="lb-strip"></div>' : ''}`;
   document.body.appendChild(overlay);
   document.body.style.overflow = 'hidden';
 
@@ -2188,27 +2518,58 @@ function openLightbox(startIndex) {
   const infoBox = overlay.querySelector('.lb-info');
   const infoBody = infoBox.querySelector('.lb-info-body');
   const infoBtn = overlay.querySelector('[data-lb-info]');
+  const noteInput = overlay.querySelector('[data-lb-note]');
+  const strip = overlay.querySelector('.lb-strip');
+
+  // Défilement automatique du bandeau quand la souris est près de l'un de ses bords
+  let edgeDir = 0;
+  const edgeTimer = setInterval(() => { if (edgeDir && strip) strip.scrollLeft += edgeDir * 18; }, 16);
+  if (strip) {
+    strip.addEventListener('mousemove', e => {
+      const r = strip.getBoundingClientRect();
+      const zone = 90;
+      const left = e.clientX - r.left;
+      const right = r.right - e.clientX;
+      edgeDir = left < zone ? -(1 - left / zone) : right < zone ? (1 - right / zone) : 0;
+    });
+    strip.addEventListener('mouseleave', () => { edgeDir = 0; });
+  }
+
   const show = () => {
     const item = LB_ITEMS[current];
     overlay.querySelector('.lb-title').textContent = item.title;
     overlay.querySelector('.lb-author').textContent = item.ownerName ? `Par ${item.ownerName}` : '';
     img.alt = item.title;
-    // Panneau des métadonnées ouvert : il suit la photo affichée
-    if (!infoBox.hidden) renderLightboxInfo(item.id, infoBody, () => LB_ITEMS[current] && LB_ITEMS[current].id === item.id);
     // Pleine qualité quand l'utilisateur y a droit (tout sauf visiteur), sinon l'aperçu
     const src = item.fullUrl || item.previewUrl;
     img.src = src || '';
     img.style.visibility = src ? 'visible' : 'hidden';
     overlay.querySelector('[data-lb-prev]').hidden = LB_ITEMS.length < 2;
     overlay.querySelector('[data-lb-next]').hidden = LB_ITEMS.length < 2;
+    if (noteInput) {
+      noteInput.value = item.score ?? '';
+      noteInput.dataset.photo = item.id;
+      noteInput.disabled = item.ownPhoto;
+    }
+    if (infoBtn && !infoBox.hidden) renderLightboxInfo(item.id, infoBody, () => LB_ITEMS[current] && LB_ITEMS[current].id === item.id);
+    if (strip) {
+      strip.innerHTML = LB_ITEMS.map((it, i) => `<button type="button" class="lb-thumb${i === current ? ' is-current' : ''}" data-lb-jump="${i}" aria-label="Photo ${i + 1}"><span style="background-image:url('${it.thumbUrl || ''}')"></span>${it.score != null ? `<b class="lb-thumb-score">${it.score}</b>` : ''}</button>`).join('');
+      strip.classList.toggle('is-filtered', NOTE_FILTER.size > 0);
+      const cur = strip.querySelector('.is-current');
+      if (cur) cur.scrollIntoView({ block: 'nearest', inline: 'center' });
+    }
+    syncNoteUI();
   };
   const step = d => { current = (current + d + LB_ITEMS.length) % LB_ITEMS.length; show(); };
   const close = () => {
     overlay.remove();
     document.body.style.overflow = '';
     document.removeEventListener('keydown', onKey);
+    clearInterval(edgeTimer);
+    LB_REFRESH = null;
   };
   const onKey = e => {
+    if (e.target && e.target.matches && e.target.matches('input')) return; // pas de flèches pendant la saisie
     if (e.key === 'Escape') close();
     if (e.key === 'ArrowLeft') step(-1);
     if (e.key === 'ArrowRight') step(1);
@@ -2218,6 +2579,8 @@ function openLightbox(startIndex) {
     if (e.target.closest('[data-lb-close]')) return close();
     if (e.target.closest('[data-lb-prev]')) return step(-1);
     if (e.target.closest('[data-lb-next]')) return step(1);
+    const jump = e.target.closest('[data-lb-jump]');
+    if (jump) { current = Number(jump.dataset.lbJump); return show(); }
     if (e.target.closest('[data-lb-info]')) {
       infoBox.hidden = !infoBox.hidden;
       infoBtn.setAttribute('aria-expanded', String(!infoBox.hidden));
@@ -2230,12 +2593,139 @@ function openLightbox(startIndex) {
     if (e.target.classList.contains('lb-stage')) close();
   });
   document.addEventListener('keydown', onKey);
+
+  // Après un changement de note, de tri ou de filtre : la photo courante reste affichée si elle est toujours là
+  LB_REFRESH = () => {
+    if (!LB_ITEMS.length) return close();
+    const keepId = LB_ITEMS[current] ? LB_ITEMS[current].id : null;
+    const idx = LB_ITEMS.findIndex(i => i.id === keepId);
+    current = idx >= 0 ? idx : 0;
+    show();
+  };
   show();
 }
 
+document.addEventListener('keydown', e => {
+  if (e.target && e.target.matches && e.target.matches('input[data-photo], .lb-note-input, .cmp-note') && ['.', ',', 'e', 'E', '+', '-'].includes(e.key)) e.preventDefault();
+});
+
+// ---------- Comparaison de photos côte à côte (2 à 4, en plein écran) ----------
+let COMPARE_IDS = [];      // photos sélectionnées, dans l'ordre de sélection
+let COMPARE_OPEN = false;
+const COMPARE_MAX = 4;
+
+// Barre de sélection : visible dès 2 photos choisies
+function renderCompareBar() {
+  COMPARE_IDS = COMPARE_IDS.filter(id => CONTEST_VIEW && CONTEST_VIEW.photos.some(p => p.id === id));
+  let bar = document.getElementById('compare-bar');
+  if (!bar) {
+    bar = document.createElement('div');
+    bar.id = 'compare-bar';
+    bar.className = 'save-bar';
+    bar.innerHTML = `<span id="compare-text" class="save-bar-text"></span>
+      <button type="button" id="compare-open">Comparer</button>
+      <button type="button" class="secondary" id="compare-clear">Vider la sélection</button>`;
+    bar.querySelector('#compare-open').addEventListener('click', openCompare);
+    bar.querySelector('#compare-clear').addEventListener('click', () => { COMPARE_IDS = []; redrawContest(); });
+    document.body.appendChild(bar);
+  }
+  bar.hidden = COMPARE_IDS.length < 2;
+  bar.querySelector('#compare-text').textContent = `${COMPARE_IDS.length} photo(s) sélectionnée(s), maximum ${COMPARE_MAX}`;
+  bar.querySelector('#compare-open').disabled = COMPARE_IDS.length < 2;
+}
+
+function compareCellsHtml() {
+  const canScore = Boolean(CONTEST_VIEW.contest.me.canScore);
+  return COMPARE_IDS.map(id => {
+    const p = CONTEST_VIEW.photos.find(x => x.id === id);
+    const src = p.fullUrl || p.previewUrl || '';
+    const own = p.ownerId === ME.id;
+    const note = canScore && !own
+      ? `<input type="number" min="0" max="20" step="1" inputmode="numeric" class="cmp-note" data-photo="${p.id}" value="${hasMyScore(p) ? p.myScore : ''}" aria-label="Ma note">`
+      : (hasMyScore(p) ? `<span>Ma note : ${p.myScore}</span>` : '<span class="muted">Non notée</span>');
+    return `<figure class="cmp-cell">
+        <img src="${src}" alt="${esc(p.title)}">
+        <figcaption><span>${esc(p.title)}${p.author ? ` · ${esc(p.author)}` : ''}</span>${note}</figcaption>
+      </figure>`;
+  }).join('');
+}
+
+function openCompare() {
+  if (COMPARE_IDS.length < 2) return;
+  COMPARE_OPEN = true;
+  const overlay = document.createElement('div');
+  overlay.id = 'compare-overlay';
+  overlay.className = 'lightbox compare';
+  overlay.setAttribute('role', 'dialog');
+  overlay.setAttribute('aria-modal', 'true');
+  overlay.innerHTML = `<div class="lb-bar">
+      <span class="lb-title" id="compare-title"></span>
+      <span class="lb-actions"><button class="lb-close" data-compare-close aria-label="Fermer">✕</button></span>
+    </div>
+    <div class="cmp-grid" id="compare-grid"></div>`;
+  overlay.addEventListener('click', e => { if (e.target.closest('[data-compare-close]')) closeCompare(); });
+  document.body.appendChild(overlay);
+  document.body.style.overflow = 'hidden';
+  document.addEventListener('keydown', compareKey);
+  refreshCompare();
+}
+
+function closeCompare() {
+  COMPARE_OPEN = false;
+  const overlay = document.getElementById('compare-overlay');
+  if (overlay) overlay.remove();
+  document.body.style.overflow = '';
+  document.removeEventListener('keydown', compareKey);
+}
+
+function compareKey(e) {
+  if (e.target && e.target.matches && e.target.matches('input')) return;
+  if (e.key === 'Escape') closeCompare();
+}
+
+// Redessine les photos comparées (après une note, une sélection ou un changement de filtre)
+function refreshCompare() {
+  if (!COMPARE_OPEN) return;
+  const grid = document.getElementById('compare-grid');
+  if (!grid) return;
+  const n = COMPARE_IDS.length;
+  if (n < 2) return closeCompare();
+  grid.className = `cmp-grid n${n}`;
+  grid.innerHTML = compareCellsHtml();
+  document.getElementById('compare-title').textContent = `Comparaison de ${n} photos`;
+}
+
+
+// Clics et changements des commandes de tri, de filtre et de note (tableau et visionneuse)
 document.addEventListener('click', e => {
   const thumb = e.target.closest('[data-lb]');
-  if (thumb) openLightbox(Number(thumb.dataset.lb));
+  if (thumb) return openLightbox(Number(thumb.dataset.lb));
+  const sort = e.target.closest('[data-sort]');
+  if (sort) {
+    const v = sort.dataset.sort;
+    NOTE_SORT = NOTE_SORT === v ? null : v;
+    return redrawContest();
+  }
+  if (e.target.closest('[data-note-filter-clear]')) {
+    NOTE_FILTER.clear();
+    return redrawContest();
+  }
+});
+
+document.addEventListener('change', e => {
+  const t = e.target;
+  if (!t.matches) return;
+  if (t.matches('[data-compare]')) {
+    const id = Number(t.dataset.compare);
+    if (t.checked) { if (COMPARE_IDS.length < COMPARE_MAX && !COMPARE_IDS.includes(id)) COMPARE_IDS.push(id); }
+    else COMPARE_IDS = COMPARE_IDS.filter(x => x !== id);
+    return redrawContest();
+  }
+  if (t.matches('[data-note-filter]')) {
+    if (t.checked) NOTE_FILTER.add(t.dataset.noteFilter); else NOTE_FILTER.delete(t.dataset.noteFilter);
+    return redrawContest();
+  }
+  if (t.matches('#photo-table input[data-photo], .lb-note-input, .cmp-note')) saveScore(Number(t.dataset.photo), t.value, t);
 });
 
 // ---------- Outils d'une photo : rotation, RAW, suppression ----------

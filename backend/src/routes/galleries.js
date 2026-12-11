@@ -8,7 +8,7 @@ const { query } = require('../db/pool');
 const { attachUser, requireAuth, requirePermission, hasPermission } = require('../middlewares/auth');
 const photos = require('../services/photos');
 
-const VISIBILITIES = ['public', 'membres', 'concours', 'jury', 'admin'];
+const VISIBILITIES = ['public', 'membres', 'admin'];
 // « personne » : galerie masquée de tous (voir migration 015)
 const GALLERY_VISIBILITIES = [...VISIBILITIES, 'personne'];
 // Qui peut déposer des photos dans une galerie classique (voir migration 009)
@@ -19,6 +19,8 @@ const MAX_DOWNLOAD = 200; // fichiers par archive
 
 // Vérifie qu'un rôle (par son nom) voit un niveau de visibilité
 async function roleSees(visibility, roleName) {
+  // Administrateurs et webmasters ont tous les droits sur le site
+  if (roleName === 'admin' || roleName === 'webmaster') return true;
   const { rows } = await query(
     `SELECT 1 FROM visibility_access va JOIN roles r ON r.id = va.role_id
       WHERE va.visibility = $1 AND r.name = $2`,
@@ -62,7 +64,7 @@ async function canUploadTo(gallery, user) {
        FROM contests c WHERE c.gallery_id = $1`,
     [gallery.id, user.id]
   );
-  return Boolean(rows[0] && rows[0].member && rows[0].status !== 'clos');
+  return Boolean(rows[0] && rows[0].member && !['clos', 'archive', 'pause'].includes(rows[0].status));
 }
 
 // GET /api/galleries : galeries visibles pour le rôle courant (anonyme = visiteur)
@@ -131,6 +133,10 @@ router.get('/:id', attachUser, async (req, res) => {
       ORDER BY p.created_at`,
     [gallery.id]
   );
+  // Juré d'un concours : photos anonymes (pas de titre, d'auteur ni de métadonnées)
+  const juror = gallery.kind === 'concours' && req.user.id !== null
+    && (await query('SELECT 1 FROM contests c JOIN contest_jurors j ON j.contest_id = c.id WHERE c.gallery_id = $1 AND j.user_id = $2', [gallery.id, req.user.id])).rows.length > 0;
+  const rankOf = new Map(rows.slice().sort((a, b) => a.id - b.id).map((r, i) => [r.id, i + 1]));
   const editable = canEdit(gallery, req.user);
   const uploadable = await canUploadTo(gallery, req.user);
   const { rows: contest } = await query('SELECT id FROM contests WHERE gallery_id = $1', [gallery.id]);
@@ -149,8 +155,8 @@ router.get('/:id', attachUser, async (req, res) => {
     },
     photos: rows.map(p => ({
       id: p.id,
-      title: p.title,
-      ownerName: p.ownerName || null,
+      title: juror ? `Photo n°${rankOf.get(p.id)}` : p.title,
+      ownerName: juror ? null : (p.ownerName || null),
       favorite: p.favorite,
       // Coup de cœur : seulement pour l'auteur de la photo
       canFavorite: req.user.id !== null && p.owner_id === req.user.id,
@@ -164,7 +170,7 @@ router.get('/:id', attachUser, async (req, res) => {
       canRotate: req.user.id !== null && (p.owner_id === req.user.id || hasPermission(req.user, 'user:manage')),
       canRename: req.user.id !== null && (p.owner_id === req.user.id || hasPermission(req.user, 'user:manage')),
       canDelete: req.user.id !== null && (p.owner_id === req.user.id || hasPermission(req.user, 'user:manage')),
-      metadata: photos.displayMetadata(p.data || {}, fields),
+      metadata: juror ? {} : photos.displayMetadata(p.data || {}, fields),
     })),
   });
 });
