@@ -42,6 +42,12 @@ router.get('/:id/info', attachUser, async (req, res) => {
   if (!gallery || !(await canView(gallery, req.user))) return res.status(404).json({ error: 'introuvable' });
 
   const fields = await photos.visibleFields();
+  // Juré d'un concours : pas d'informations sur la photo (anonymat)
+  const { rows: jurorRows } = await query(
+    'SELECT 1 FROM contests c JOIN contest_jurors j ON j.contest_id = c.id WHERE c.gallery_id = $1 AND j.user_id = $2',
+    [photo.gallery_id, req.user.id]
+  );
+  if (jurorRows.length) return res.json({ title: null, metadata: {} });
   res.json({ title: photo.title, metadata: photos.displayMetadata(photo.data || {}, fields) });
 });
 

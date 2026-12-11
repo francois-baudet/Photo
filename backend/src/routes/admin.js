@@ -7,7 +7,8 @@ const config = require('../config');
 const { query, withTransaction } = require('../db/pool');
 const { requireAuth, requirePermission } = require('../middlewares/auth');
 
-const VISIBILITIES = ['public', 'membres', 'concours', 'jury', 'admin'];
+// Niveaux de visibilité des galeries : Public, Membres, Admin, et Personne (masquée de tous, aucun rôle)
+const VISIBILITIES = ['public', 'membres', 'admin'];
 const SETTINGS_KEYS = ['club_name', 'metadata_fields'];
 const PROTECTED_ROLES = ['admin', 'visiteur'];
 
@@ -209,6 +210,7 @@ router.get('/visibility', requirePermission('role:manage'), async (req, res) => 
     visibility: v,
     roleIds: rows.filter(r => r.visibility === v).map(r => r.roleId),
   }));
+  levels.push({ visibility: 'personne', roleIds: [] });
   res.json({ levels });
 });
 

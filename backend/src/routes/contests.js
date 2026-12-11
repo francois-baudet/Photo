@@ -109,18 +109,20 @@ async function contestPhotos(contest, user) {
     [contest.gallery_id, user.id]
   );
   const visible = notesVisible(contest);
-  return rows.map(p => ({
+  // Juré : photos anonymes (pas de titre ni d'auteur), pas de moyenne, seulement sa propre note
+  const juror = (await membershipOf(contest.id, user.id)).juror;
+  return rows.map((p, idx) => ({
     id: p.id,
-    title: p.title,
-    author: p.author,
+    title: juror ? `Photo n°${idx + 1}` : p.title,
+    author: juror ? null : p.author,
     ownerId: p.ownerId,
     thumbUrl: p.hasThumb ? `/api/photos/${p.id}/thumb?v=${p.version}` : null,
     previewUrl: p.hasPreview ? `/api/photos/${p.id}/preview?v=${p.version}` : null,
     fullUrl: p.hasPreview && user.role !== 'visiteur' ? `/api/photos/${p.id}/full?v=${p.version}` : null,
     myScore: p.myScore,
     // Notes par juré : toutes si les notes sont visibles, sinon seulement la mienne (si je suis juré)
-    jurorScores: visible ? (p.jurorScores || {}) : (p.myScore != null ? { [user.id]: p.myScore } : {}),
-    juryAvg: visible ? p.juryAvg : null,
+    jurorScores: juror || !visible ? (p.myScore != null ? { [user.id]: p.myScore } : {}) : (p.jurorScores || {}),
+    juryAvg: visible && !juror ? p.juryAvg : null,
   }));
 }
 
@@ -209,7 +211,7 @@ router.get('/:id', requireAuth, async (req, res) => {
   const me = await membershipOf(contest.id, req.user.id);
   const canManage = hasPermission(req.user, 'contest:manage');
   const canScoreNow = contest.status === 'ouvert' && (
-    me.juror && hasPermission(req.user, 'score:jury')
+    me.juror
   );
   const canUpload = me.member && !isFrozen(contest) && contest.status !== 'pause' && hasPermission(req.user, 'photo:upload');
 
@@ -358,8 +360,9 @@ router.post('/:id/scores', requireAuth, async (req, res) => {
   const { photoId, value } = req.body || {};
   if (!Number.isInteger(photoId)) return bad(res, 'photo_invalide');
   const note = Number(value);
-  if (!Number.isFinite(note) || note < 0 || note > 20) return bad(res, 'note_invalide');
-  const rounded = Math.round(note * 10) / 10;
+  // Notes entières de 0 à 20 uniquement
+  if (!Number.isInteger(note) || note < 0 || note > 20) return bad(res, 'note_invalide');
+  const rounded = note;
 
   // La photo doit être dans la galerie du concours
   const { rows: inContest } = await query(
@@ -370,7 +373,8 @@ router.post('/:id/scores', requireAuth, async (req, res) => {
 
   // Seuls les jurés notent (les membres invités déposent leurs photos sans noter)
   const me = await membershipOf(contest.id, req.user.id);
-  if (!(me.juror && hasPermission(req.user, 'score:jury'))) {
+  // Toute personne désignée juré du concours peut noter
+  if (!me.juror) {
     return res.status(403).json({ error: 'non_autorise_a_noter' });
   }
   const kind = 'jury';
@@ -435,12 +439,14 @@ router.get('/:id/scores', requireAuth, async (req, res) => {
   if (!contest) return res.status(404).json({ error: 'introuvable' });
   if (!notesVisible(contest)) return res.status(403).json({ error: 'notes_non_visibles' });
 
+  // Un juré ne voit que ses propres notes
+  const ownOnly = (await membershipOf(contest.id, req.user.id)).juror ? req.user.id : null;
   const { rows } = await query(
     `SELECT s.photo_id AS "photoId", s.scorer_kind AS kind, u.display_name AS scorer, s.value::float AS value
        FROM scores s JOIN users u ON u.id = s.scorer_id
-      WHERE s.contest_id = $1 AND s.scorer_kind = 'jury'
+      WHERE s.contest_id = $1 AND s.scorer_kind = 'jury' AND ($2::int IS NULL OR s.scorer_id = $2)
       ORDER BY s.photo_id, s.scorer_kind, u.display_name`,
-    [contest.id]
+    [contest.id, ownOnly]
   );
   res.json({ scores: rows });
 });
@@ -458,6 +464,22 @@ router.get('/:id/ranking', requireAuth, async (req, res) => {
     .map((p, i) => ({ rank: i + 1, photoId: p.id, title: p.title, author: p.author, average: p[key] }));
 
   res.json({ byJury: rank('juryAvg') });
+});
+
+// DELETE /api/contests/:id/scores/:photoId : retire ma note (la photo redevient « non notée »)
+router.delete('/:id/scores/:photoId', requireAuth, async (req, res) => {
+  const contest = await loadContest(Number(req.params.id));
+  if (!contest) return res.status(404).json({ error: 'introuvable' });
+  const photoId = Number(req.params.photoId);
+  if (!Number.isInteger(photoId)) return bad(res, 'photo_invalide');
+  const me = await membershipOf(contest.id, req.user.id);
+  if (!me.juror) return res.status(403).json({ error: 'non_autorise_a_noter' });
+  if (contest.status !== 'ouvert') return bad(res, 'concours_non_ouvert');
+  await query(
+    'DELETE FROM scores WHERE contest_id = $1 AND photo_id = $2 AND scorer_id = $3',
+    [contest.id, photoId, req.user.id]
+  );
+  res.json({ ok: true });
 });
 
 module.exports = router;

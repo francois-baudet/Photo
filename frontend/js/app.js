@@ -3,7 +3,7 @@
    Chaque page appelle sa fonction selon l'attribut data-page du <body>. */
 
 const API = '/api';
-const VISIBILITIES = ['public', 'membres', 'concours', 'jury', 'admin', 'personne'];
+const VISIBILITIES = ['public', 'membres', 'admin', 'personne'];
 // ---------- Modifications non enregistrées : barre flottante « Enregistrer / Annuler » ----------
 // Chaque zone suivie (formulaire, cartes, lignes) garde ses valeurs enregistrées. La barre n'apparaît
 // que s'il y a une modification ; elle enregistre ou annule toutes les zones modifiées.
@@ -544,14 +544,134 @@ async function refreshGalleries() {
 }
 
 async function pageGalleries() {
-  // La création de galerie se fait depuis l'onglet Galeries de l'administration
   await refreshGalleries();
+  // Créer sans gérer : un membre qui peut créer des galeries (sans les gérer) a le formulaire ici.
+  // Un gestionnaire crée depuis l'onglet Galeries de l'administration.
+  if (!can(ME, 'gallery:create') || can(ME, 'gallery:manage')) return;
+
+  $('#btn-new-gallery').hidden = false;
+  const form = $('#gallery-form');
+  // Visibilités proposées à un membre : jamais « Personne » (galerie masquée de tous)
+  $('#g-visibility').innerHTML = ['public', 'membres', 'admin']
+    .map(v => `<option value="${v}">${esc(GALLERY_VISIBILITY_LABELS[v])}</option>`).join('');
+  $('#g-upload').innerHTML = Object.entries(UPLOAD_ACCESS_LABELS)
+    .map(([v, label]) => `<option value="${v}">${esc(label)}</option>`).join('');
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    try {
+      await api('/galleries', {
+        method: 'POST',
+        body: {
+          title: field(form, 'title').value,
+          visibility: field(form, 'visibility').value,
+          uploadAccess: field(form, 'uploadAccess').value,
+        },
+      });
+      form.reset();
+      say($('#gallery-msg'), 'Galerie créée.', true);
+      await refreshGalleries();
+    } catch (err) {
+      say($('#gallery-msg'), err.message);
+    }
+  });
 }
 
 const metaLines = meta => Object.entries(meta || {})
   .filter(([, v]) => v !== null && v !== undefined && v !== '')
   .map(([k, v]) => `${esc(METADATA_LABELS[k] || k)} : ${esc(v)}`)
   .join('<br>');
+
+// ---------- Galerie : mode d'affichage (grille ou justifié) ----------
+let GALLERY_MODE = (() => {
+  try { return localStorage.getItem('gallery-view-mode') === '2' ? '2' : '1'; } catch (err) { return '1'; }
+})();
+let GALLERY_PHOTOS = [];
+const PHOTO_RATIOS = new Map(); // id de photo -> largeur / hauteur de la miniature
+const RATIO_LOADING = new Set();
+
+// Proportion réelle de la miniature : mesurée une fois, puis la mise en page est recalculée
+function ensurePhotoRatio(p) {
+  if (PHOTO_RATIOS.has(p.id) || RATIO_LOADING.has(p.id) || !p.thumbUrl) return;
+  RATIO_LOADING.add(p.id);
+  const im = new Image();
+  im.onload = () => {
+    if (im.naturalWidth && im.naturalHeight) PHOTO_RATIOS.set(p.id, im.naturalWidth / im.naturalHeight);
+    RATIO_LOADING.delete(p.id);
+    relayoutGallery();
+  };
+  im.onerror = () => { PHOTO_RATIOS.set(p.id, 1.5); RATIO_LOADING.delete(p.id); };
+  im.src = p.thumbUrl;
+}
+
+// Mode justifié : rangées de hauteur presque constante, remplissant la largeur, avec un écart minimal
+function relayoutGallery() {
+  const grid = document.getElementById('photo-grid');
+  if (!grid || !GALLERY_PHOTOS.length) return;
+  const figs = [...grid.querySelectorAll('figure.photo')];
+  if (!figs.length) return;
+  figs.sort((a, b) => Number(a.dataset.idx) - Number(b.dataset.idx));
+  // Retirer les rangées et les figures, puis les replacer selon le mode
+  grid.querySelectorAll('.jrow').forEach(r => r.remove());
+  figs.forEach(f => { f.remove(); f.style.width = ''; f.style.height = ''; });
+  if (GALLERY_MODE !== '2') {
+    grid.classList.remove('justified');
+    figs.forEach(f => grid.appendChild(f));
+    return;
+  }
+  grid.classList.add('justified');
+  const W = grid.clientWidth || 800;
+  const H = W < 600 ? 150 : 220; // hauteur cible des rangées
+  const gap = 4;
+  const byId = new Map(GALLERY_PHOTOS.map(p => [p.id, p]));
+  const rows = [];
+  let cur = [];
+  let sum = 0;
+  for (const f of figs) {
+    const id = Number(f.dataset.id);
+    const p = byId.get(id);
+    if (p) ensurePhotoRatio(p);
+    const r = PHOTO_RATIOS.get(id) || 1.5;
+    cur.push({ f, r });
+    sum += r;
+    if (sum * H + (cur.length - 1) * gap >= W) { rows.push({ items: cur, full: true }); cur = []; sum = 0; }
+  }
+  if (cur.length) rows.push({ items: cur, full: false });
+  for (const row of rows) {
+    const n = row.items.length;
+    // Rangée pleine : hauteur ajustée pour remplir la largeur ; dernière rangée incomplète : hauteur cible
+    const total = row.items.reduce((s, x) => s + x.r, 0);
+    const h = row.full ? (W - (n - 1) * gap) / total : H;
+    const div = document.createElement('div');
+    div.className = 'jrow';
+    row.items.forEach(({ f, r }) => {
+      f.style.width = `${r * h}px`;
+      f.style.height = `${h}px`;
+      div.appendChild(f);
+    });
+    grid.appendChild(div);
+  }
+}
+
+function syncModeButtons() {
+  document.querySelectorAll('[data-view-mode]').forEach(b => {
+    const on = b.dataset.viewMode === GALLERY_MODE;
+    b.classList.toggle('is-on', on);
+    b.setAttribute('aria-pressed', String(on));
+  });
+}
+
+function setGalleryMode(mode) {
+  GALLERY_MODE = mode === '2' ? '2' : '1';
+  try { localStorage.setItem('gallery-view-mode', GALLERY_MODE); } catch (err) { /* navigation privée : pas de mémorisation */ }
+  syncModeButtons();
+  relayoutGallery();
+}
+
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-view-mode]');
+  if (b) setGalleryMode(b.dataset.viewMode);
+});
+window.addEventListener('resize', () => { if (GALLERY_MODE === '2') relayoutGallery(); });
 
 async function pageGallery() {
   const id = Number(qs('id'));
@@ -573,7 +693,7 @@ async function pageGallery() {
 
   $('#photo-grid').innerHTML = photos.length
     ? photos.map((p, i) => `
-        <figure class="photo">
+        <figure class="photo" data-idx="${i}" data-id="${p.id}">
           ${gallery.canDownload ? `<label class="dl-check"><input type="checkbox" name="dl" value="${p.id}" aria-label="Sélectionner ${esc(p.title)}"></label>` : ''}
           <button class="thumb-btn" data-lb="${i}" aria-label="Agrandir ${esc(p.title)}">
             <div class="thumb" style="${p.thumbUrl ? `background-image:url('${p.thumbUrl}');background-size:cover;background-position:center` : ''}"></div>
@@ -588,6 +708,10 @@ async function pageGallery() {
         </figure>`).join('')
     : '<p class="muted">Aucune photo pour le moment.</p>';
 
+  GALLERY_PHOTOS = photos;
+  $('#view-modes').hidden = !photos.length;
+  syncModeButtons();
+  relayoutGallery();
   registerLightbox(photos);
 
   document.querySelectorAll('[data-tools]').forEach(btn => btn.addEventListener('click', () => openToolsModal(photos[Number(btn.dataset.tools)])));
@@ -765,7 +889,7 @@ async function pageContest() {
   await renderContestActions(contest, id);
   renderPhotos(contest, photos);
   // Moyennes et classements : seulement quand les notes sont visibles (réglage du concours)
-  if (contest.notesVisible) {
+  if (contest.notesVisible && !contest.me.juror) {
     $('#ranking-block').hidden = false;
     await renderRanking(id);
   } else {
@@ -832,165 +956,149 @@ async function renderContestEditor(contest, id) {
   });
 }
 
-// Filtre et tri de la liste des photos selon MES notes. Choix conservés pendant la session de page.
-let PHOTO_FILTER = 'toutes'; // toutes | notees | non_notees
-let PHOTO_SORT = 'ordre';    // ordre | desc | asc  (photos non notées toujours en fin de liste)
+// ---------- Photos d'un concours : notes, filtre et tri par note, anonymat pour les jurés ----------
+// Filtre : une ou plusieurs notes (« none » = non notées). Tri : sur MA note. Partagés avec la visionneuse.
+let NOTE_FILTER = new Set();
+let NOTE_SORT = null; // null | 'asc' | 'desc'
+let CONTEST_VIEW = null; // { contest, photos } de la page courante
 
-function hasMyScore(p) {
-  return p.myScore !== null && p.myScore !== undefined;
-}
+const hasMyScore = p => p.myScore !== null && p.myScore !== undefined;
 
-function filterAndSortPhotos(photos) {
-  let list = photos.filter(p => {
-    if (PHOTO_FILTER === 'notees') return hasMyScore(p);
-    if (PHOTO_FILTER === 'non_notees') return !hasMyScore(p);
-    return true;
-  });
-  if (PHOTO_SORT !== 'ordre') {
-    const dir = PHOTO_SORT === 'desc' ? -1 : 1;
-    list = list.slice().sort((a, b) => {
-      if (!hasMyScore(a) || !hasMyScore(b)) return hasMyScore(a) === hasMyScore(b) ? 0 : (hasMyScore(a) ? -1 : 1);
+// Photos affichées : filtre puis tri ; les photos non notées restent en fin de liste
+function viewPhotos(photos) {
+  let list = photos.slice();
+  if (NOTE_FILTER.size) list = list.filter(p => NOTE_FILTER.has(hasMyScore(p) ? String(p.myScore) : 'none'));
+  if (NOTE_SORT) {
+    const dir = NOTE_SORT === 'desc' ? -1 : 1;
+    list.sort((a, b) => {
+      if (hasMyScore(a) !== hasMyScore(b)) return hasMyScore(a) ? -1 : 1;
+      if (!hasMyScore(a)) return 0;
       return dir * (a.myScore - b.myScore);
     });
   }
   return list;
 }
 
+// Filtre par note : cases de 0 à 20 et « non notée », plusieurs possibles
+function noteFilterHtml() {
+  const values = [...Array(21).keys()].map(String).concat(['none']);
+  const summary = NOTE_FILTER.size ? `Filtrer par note (${NOTE_FILTER.size})` : 'Filtrer par note';
+  return `<details class="note-filter">
+      <summary class="note-filter-summary">${summary}</summary>
+      <div class="note-filter-grid">${values.map(v => `<label class="check"><input type="checkbox" data-note-filter="${v}"${NOTE_FILTER.has(v) ? ' checked' : ''}> ${v === 'none' ? 'Non notée' : v}</label>`).join('')}</div>
+      <p class="inline"><button type="button" class="secondary" data-note-filter-clear>Effacer le filtre</button></p>
+    </details>`;
+}
+
+// Boutons de tri par note (croissant, décroissant), au-dessus de la colonne des notes
+const sortButtonsHtml = () => `<span class="sort-btns">
+    <button type="button" class="sort-btn" data-sort="asc" title="Note croissante" aria-label="Note croissante">▲</button>
+    <button type="button" class="sort-btn" data-sort="desc" title="Note décroissante" aria-label="Note décroissante">▼</button>
+  </span>`;
+
+// Met à jour les commandes de tri et de filtre affichées (tableau et visionneuse)
+function syncNoteUI() {
+  // Valeurs présentes parmi les photos du concours : les autres sont estompées (mais restent cochables)
+  const present = new Set(CONTEST_VIEW ? CONTEST_VIEW.photos.map(p => (hasMyScore(p) ? String(p.myScore) : 'none')) : []);
+  document.querySelectorAll('[data-note-filter]').forEach(cb => {
+    cb.checked = NOTE_FILTER.has(cb.dataset.noteFilter);
+    cb.closest('label').classList.toggle('is-absent', !present.has(cb.dataset.noteFilter));
+  });
+  document.querySelectorAll('.note-filter-summary').forEach(s => {
+    s.textContent = NOTE_FILTER.size ? `Filtrer par note (${NOTE_FILTER.size})` : 'Filtrer par note';
+  });
+  document.querySelectorAll('[data-sort]').forEach(b => b.classList.toggle('is-on', b.dataset.sort === NOTE_SORT));
+}
+
+// Message sous la saisie (tableau et visionneuse)
+function flashScore(text, ok = false) {
+  document.querySelectorAll('.score-msg').forEach(el => say(el, text, ok));
+}
+
+// Enregistre une note (entier de 0 à 20) ; vider la case retire la note : la photo redevient « non notée »
+async function saveScore(photoId, raw, input) {
+  const text = String(raw).trim();
+  const p = CONTEST_VIEW.photos.find(x => x.id === photoId);
+  const hadScore = Boolean(p) && hasMyScore(p);
+  input.disabled = true;
+  try {
+    if (text === '') {
+      if (!hadScore) return redrawContest();
+      await api(`/contests/${CONTEST_VIEW.contest.id}/scores/${photoId}`, { method: 'DELETE' });
+      p.myScore = null;
+      flashScore('Note supprimée : photo non notée.', true);
+    } else {
+      const n = Number(text);
+      if (!/^\d+$/.test(text) || n < 0 || n > 20) {
+        input.classList.add('is-dirty');
+        return flashScore('La note doit être un nombre entier entre 0 et 20.');
+      }
+      await api(`/contests/${CONTEST_VIEW.contest.id}/scores`, { method: 'POST', body: { photoId, value: n } });
+      if (p) p.myScore = n;
+      flashScore('Note enregistrée.', true);
+    }
+    redrawContest();
+  } catch (err) {
+    input.classList.add('is-dirty');
+    flashScore(err.message);
+  } finally {
+    input.disabled = false;
+  }
+}
+
+function redrawContest() {
+  if (CONTEST_VIEW) drawPhotoTable(CONTEST_VIEW.contest, CONTEST_VIEW.photos);
+}
+
 function renderPhotos(contest, photos) {
-  // Filtre et tri utiles à qui note (membre ou juré)
-  const canFilter = (contest.me.member || contest.me.juror) && photos.length > 0;
+  CONTEST_VIEW = { contest, photos };
+  // Filtre par note : utile au juré, qui note
+  const canFilter = Boolean(contest.me.juror) && photos.length > 0;
   $('#contest-photos').innerHTML = photos.length
-    ? `${canFilter ? `
-         <div class="inline photo-tools">
-           <label>Afficher <select id="photo-filter">
-             <option value="toutes">toutes les photos</option>
-             <option value="notees">notées par moi</option>
-             <option value="non_notees">non notées par moi</option>
-           </select></label>
-           <label>Trier par <select id="photo-sort">
-             <option value="ordre">ordre d’inscription</option>
-             <option value="desc">ma note, décroissante</option>
-             <option value="asc">ma note, croissante</option>
-           </select></label>
-         </div>` : ''}
+    ? `${canFilter ? `<div class="note-tools">${noteFilterHtml()}</div>` : ''}
        <div id="photo-table"></div>
-       <p id="score-msg" class="muted" role="status"></p>`
+       <p class="score-msg muted" role="status"></p>`
     : '<p class="muted">Aucune photo inscrite pour le moment.</p>';
   if (!photos.length) return;
-
-  if (canFilter) {
-    $('#photo-filter').value = PHOTO_FILTER;
-    $('#photo-sort').value = PHOTO_SORT;
-    $('#photo-filter').addEventListener('change', e => { PHOTO_FILTER = e.target.value; drawPhotoTable(contest, photos); });
-    $('#photo-sort').addEventListener('change', e => { PHOTO_SORT = e.target.value; drawPhotoTable(contest, photos); });
-  }
-
-  // Délégation : le tableau est redessiné à chaque filtre ou tri
-
   drawPhotoTable(contest, photos);
 }
 
-// Notes saisies mais non enregistrées : photo -> saisie. Notes déjà enregistrées : photo -> note.
-const PENDING_SCORES = new Map();
-const SCORE_STORED = new Map();
-let SCORE_CONTEST_ID = null;
-
-// Barre flottante « Valider toutes les notes », visible seulement s'il reste des notes à enregistrer
-function renderScoreBar() {
-  let bar = document.getElementById('score-bar');
-  if (!bar) {
-    bar = document.createElement('div');
-    bar.id = 'score-bar';
-    bar.className = 'save-bar';
-    bar.innerHTML = `<span id="score-bar-text" class="save-bar-text"></span>
-      <button type="button" id="score-bar-save">Valider toutes les notes</button>`;
-    bar.querySelector('#score-bar-save').addEventListener('click', saveAllScores);
-    document.body.appendChild(bar);
-  }
-  const n = PENDING_SCORES.size;
-  bar.hidden = n === 0;
-  bar.querySelector('#score-bar-text').textContent = `${n} note(s) non enregistrée(s)`;
-}
-
-// Enregistre toutes les notes en attente, puis recharge le concours
-async function saveAllScores() {
-  const button = document.getElementById('score-bar-save');
-  const entries = [...PENDING_SCORES.entries()];
-  const invalid = entries.some(([, raw]) => {
-    const n = Number(raw);
-    return !Number.isFinite(n) || n < 0 || n > 20;
-  });
-  if (invalid) return say($('#score-msg'), 'Chaque note doit être comprise entre 0 et 20.');
-  button.disabled = true;
-  let saved = 0;
-  let failure = null;
-  for (const [photoId, raw] of entries) {
-    try {
-      await api(`/contests/${SCORE_CONTEST_ID}/scores`, { method: 'POST', body: { photoId, value: Number(raw) } });
-      PENDING_SCORES.delete(photoId);
-      saved++;
-    } catch (err) {
-      failure = err;
-      break;
-    }
-  }
-  button.disabled = false;
-  await pageContest();
-  if (failure) say($('#score-msg'), failure.message);
-  else say($('#score-msg'), `${saved} note(s) enregistrée(s).`, true);
-}
-
 function drawPhotoTable(contest, photos) {
-  // Une colonne par juré : la mienne (si je suis juré) reçoit ma saisie ; les autres, les notes visibles
   const jurors = Array.isArray(contest.jurors) ? contest.jurors : [];
-  SCORE_CONTEST_ID = contest.id;
-  SCORE_STORED.clear();
-  photos.forEach(p => SCORE_STORED.set(p.id, p.myScore ?? null));
-  $('#photo-table').oninput = e => {
-    const input = e.target;
-    if (!input.matches || !input.matches('input[data-photo]')) return;
-    const id = Number(input.dataset.photo);
-    const raw = input.value.trim();
-    const stored = SCORE_STORED.get(id);
-    const unchanged = raw === '' || (stored != null && Number(raw) === stored);
-    if (unchanged) PENDING_SCORES.delete(id); else PENDING_SCORES.set(id, raw);
-    input.classList.toggle('is-dirty', PENDING_SCORES.has(id));
-    renderScoreBar();
-  };
-  const canScore = contest.me.canScore;
-  const list = filterAndSortPhotos(photos);
-  // Les vignettes ouvrent la visionneuse dans l'ordre affiché
-  registerLightbox(list);
+  // Juré : photos anonymes et seulement ma note. Les autres voient les notes visibles.
+  const anonymous = Boolean(contest.me.juror);
+  const canScore = Boolean(contest.me.canScore);
+  const list = viewPhotos(photos);
+  registerLightbox(list, { anonymous, canScore });
 
-  // Une note par personne et par photo : une fois notée, la note reste affichée sans modification possible
   const rows = list.map((p, i) => {
-    const ownPhoto = p.ownerId === ME.id;
-    const hasScore = hasMyScore(p);
-    let scoreCell = hasScore ? p.myScore : '—';
-    if (canScore && !ownPhoto) {
-      const pending = PENDING_SCORES.get(p.id);
-      const shown = pending !== undefined ? pending : (hasScore ? p.myScore : '');
-      scoreCell = `<input type="number" min="0" max="20" step="0.5" value="${shown}" data-photo="${p.id}" class="${pending !== undefined ? 'is-dirty' : ''}" style="width:80px">`;
-    }
     const thumb = p.thumbUrl
       ? `<button class="thumb-btn" data-lb="${i}" aria-label="Agrandir ${esc(p.title)}"><div class="thumb mini" style="background-image:url('${p.thumbUrl}');background-size:cover"></div></button>`
       : '<div class="thumb mini"></div>';
-    return `
-      <tr>
-        <td>${thumb}</td>
-        <td>${esc(p.title)}<br><small class="muted">${esc(p.author)}</small></td>
-        ${contest.notesVisible ? `<td>${p.juryAvg ?? '—'}</td>` : ''}
-        ${jurors.map(j => `<td>${j.id === ME.id ? scoreCell : (p.jurorScores && p.jurorScores[j.id] != null ? p.jurorScores[j.id] : '—')}</td>`).join('')}
-      </tr>`;
+    const info = `${esc(p.title)}${p.author ? `<br><small class="muted">${esc(p.author)}</small>` : ''}`;
+    let mine = hasMyScore(p) ? p.myScore : '—';
+    if (canScore && p.ownerId !== ME.id) {
+      mine = `<input type="number" min="0" max="20" step="1" inputmode="numeric" value="${hasMyScore(p) ? p.myScore : ''}" data-photo="${p.id}" aria-label="Ma note pour ${esc(p.title)}">`;
+    }
+    const cells = anonymous
+      ? `<td>${mine}</td>`
+      : `${contest.notesVisible ? `<td>${p.juryAvg ?? '—'}</td>` : ''}${jurors.map(j => `<td>${j.id === ME.id ? mine : (p.jurorScores && p.jurorScores[j.id] != null ? p.jurorScores[j.id] : '—')}</td>`).join('')}`;
+    const sel = COMPARE_IDS.includes(p.id);
+    const full = !sel && COMPARE_IDS.length >= COMPARE_MAX;
+    return `<tr><td>${thumb}<label class="cmp-select"><input type="checkbox" data-compare="${p.id}"${sel ? ' checked' : ''}${full ? ' disabled' : ''}> Comparer</label></td><td>${info}</td>${cells}</tr>`;
   }).join('');
 
-  // Les colonnes de moyennes n'existent que lorsque les notes sont visibles
+  const head = anonymous
+    ? `<th></th><th>Photo</th><th>Ma note ${sortButtonsHtml()}</th>`
+    : `<th></th><th>Photo</th>${contest.notesVisible ? '<th>Moyenne jury</th>' : ''}${jurors.map(j => `<th>${esc(j.displayName)}</th>`).join('')}`;
+
   $('#photo-table').innerHTML = list.length
-    ? `<div style="overflow-x:auto"><table>
-         <thead><tr><th></th><th>Photo</th>${contest.notesVisible ? '<th>Moyenne jury</th>' : ''}${jurors.map(j => `<th>${esc(j.displayName)}</th>`).join('')}</tr></thead>
-         <tbody>${rows}</tbody></table></div>`
+    ? `<div style="overflow-x:auto"><table><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`
     : '<p class="muted">Aucune photo ne correspond à ce filtre.</p>';
-  renderScoreBar();
+  syncNoteUI();
+  renderCompareBar();
+  refreshCompare();
+  if (LB_REFRESH) LB_REFRESH();
 }
 
 async function renderRanking(contestId) {
@@ -1162,7 +1270,7 @@ TAB_LOADERS.users = async () => {
 };
 
 // ---------- Onglet Galeries (administration) ----------
-const GALLERY_VISIBILITY_LABELS = { public: 'Public', membres: 'Membres', concours: 'Concours', jury: 'Jury', admin: 'Admin', personne: 'Personne' };
+const GALLERY_VISIBILITY_LABELS = { public: 'Public', membres: 'Membres', admin: 'Admin', personne: 'Personne' };
 const GALLERY_UPLOAD_LABELS = { proprietaire: 'Propriétaire', membres: 'Tous les membres' };
 
 // Fenêtre modale. `text` est du HTML : échapper les données. onConfirm(password) peut être async ;
@@ -1873,69 +1981,106 @@ TAB_LOADERS.contests = async (flash = null) => {
 };
 
 
-TAB_LOADERS.roles = async () => {
-  const [{ roles }, { permissions }] = await Promise.all([
+// Droits sans fonctionnalité dans l'application : masqués de l'écran (ils restent dans la base)
+const HIDDEN_PERMISSIONS = ['contest:join', 'score:member', 'score:jury', 'invite:create'];
+
+TAB_LOADERS.roles = async (flash = null) => {
+  const [{ roles: allRoles }, { permissions: allPermissions }] = await Promise.all([
     api('/admin/roles'),
     api('/admin/permissions'),
   ]);
   const panel = document.querySelector('[data-panel="roles"]');
+  // Le webmaster a tous les droits par définition : il n'est pas affiché
+  const roles = allRoles.filter(r => r.name !== 'webmaster');
+  const permissions = allPermissions.filter(p => !HIDDEN_PERMISSIONS.includes(p.code));
+  // Rôles supprimables : même règle que le serveur (admin et visiteur sont protégés)
+  const deletable = r => !['admin', 'visiteur'].includes(r.name);
+
   panel.innerHTML = `
+    <p class="muted">Cochez les droits de chaque rôle. Le webmaster a tous les droits par définition.</p>
     <p id="roles-msg" class="muted" role="status"></p>
-    ${roles.map(r => {
-      const isWebmaster = r.name === 'webmaster';
-      return `
-      <section class="card" data-role="${r.id}">
-        <h2>${esc(r.label)} <small class="muted">(${esc(r.name)})</small></h2>
-        <div class="field"><label>Libellé</label><input name="label" value="${esc(r.label)}"></div>
-        <div class="checks">${permissions.map(p => `
-          <label class="check"><input type="checkbox" name="perm" value="${p.code}"${r.permissions.includes(p.code) ? ' checked' : ''}${isWebmaster ? ' disabled' : ''}> ${esc(p.label)}</label>`).join('')}
-        </div>
-        <p class="inline">
-          ${isWebmaster ? '<span class="muted">Le rôle webmaster garde tous ses droits.</span>' : '<button data-save-role="' + r.id + '">Enregistrer</button> <button class="secondary" data-del-role="' + r.id + '">Supprimer</button>'}
-        </p>
-      </section>`;
-    }).join('')}
-    <button class="toggle" data-toggle="box-role">+ Nouveau rôle</button>
+    <div class="table-wrap"><table class="roles-table">
+      <thead><tr><th>Droit</th>${roles.map(r => `<th>${esc(r.label)}<br><small class="muted">${esc(r.name)}</small></th>`).join('')}</tr></thead>
+      <tbody>
+        <tr><td><strong>Libellé</strong></td>${roles.map(r => `<td><input name="label" data-role="${r.id}" value="${esc(r.label)}"></td>`).join('')}</tr>
+        ${permissions.map(p => `<tr>
+          <td>${esc(p.label)}</td>
+          ${roles.map(r => `<td><input type="checkbox" name="perm" data-role="${r.id}" value="${esc(p.code)}"${r.permissions.includes(p.code) ? ' checked' : ''}></td>`).join('')}
+        </tr>`).join('')}
+      </tbody>
+    </table></div>
+    <p class="inline">${roles.filter(deletable).map(r => `<button type="button" class="secondary" data-del-role="${r.id}">Supprimer « ${esc(r.label)} »</button>`).join(' ')}</p>
+    <button type="button" class="toggle" data-toggle="box-role">+ Nouveau rôle</button>
     <section class="card" id="box-role" hidden>
-    <form id="new-role" class="inline">
-      <input name="name" placeholder="identifiant (ex. photographe)" required>
-      <input name="label" placeholder="libellé affiché" required>
-      <button type="submit">Créer</button>
-    </form>
+      <form id="new-role" class="inline">
+        <input name="name" placeholder="identifiant (ex. photographe)" required>
+        <input name="label" placeholder="libellé affiché" required>
+        <button type="submit">Créer</button>
+      </form>
     </section>`;
 
-  trackChanges(panel, { units: '[data-role]', saveSel: '[data-save-role]' });
-  panel.querySelectorAll('[data-save-role]').forEach(btn => btn.addEventListener('click', async () => {
-    const card = panel.querySelector(`[data-role="${btn.dataset.saveRole}"]`);
-    const body = {
-      label: card.querySelector('[name="label"]').value,
-      permissions: [...card.querySelectorAll('[name="perm"]:checked')].map(i => i.value),
-    };
+  const msg = $('#roles-msg');
+  if (flash) say(msg, flash.text, flash.ok);
+
+  // État enregistré de chaque rôle : libellé et droits affichés
+  const readState = roleId => ({
+    label: panel.querySelector(`input[name="label"][data-role="${roleId}"]`).value,
+    perms: [...panel.querySelectorAll(`input[name="perm"][data-role="${roleId}"]:checked`)].map(i => i.value).sort(),
+  });
+  const saved = new Map(roles.map(r => [r.id, readState(r.id)]));
+  const changedRoles = () => roles.filter(r => JSON.stringify(readState(r.id)) !== JSON.stringify(saved.get(r.id)));
+
+  // Enregistrement : une requête par rôle modifié. Les droits masqués sont conservés tels quels.
+  const saveRoles = async () => {
     try {
-      await api(`/admin/roles/${btn.dataset.saveRole}`, { method: 'PATCH', body });
-      card.dispatchEvent(new Event('saved', { bubbles: true }));
-      say($('#roles-msg'), 'Rôle enregistré.', true);
-    } catch (err) { say($('#roles-msg'), err.message); }
-  }));
+      for (const r of changedRoles()) {
+        const hidden = r.permissions.filter(code => HIDDEN_PERMISSIONS.includes(code));
+        const state = readState(r.id);
+        await api(`/admin/roles/${r.id}`, { method: 'PATCH', body: { label: state.label, permissions: [...hidden, ...state.perms] } });
+        saved.set(r.id, state);
+      }
+      TAB_LOADERS.roles({ text: 'Rôles enregistrés.', ok: true });
+    } catch (err) {
+      // Les rôles déjà enregistrés le restent ; les autres gardent leurs modifications
+      say(msg, err.message);
+    }
+  };
+  trackChanges(panel, {
+    isDirty: () => changedRoles().length > 0,
+    save: saveRoles,
+    cancel: () => TAB_LOADERS.roles({ text: 'Modifications annulées.', ok: true }),
+  });
+
+  // Suppression d'un rôle : refusée si des utilisateurs ou des invitations l'utilisent (le serveur le vérifie)
   panel.querySelectorAll('[data-del-role]').forEach(btn => btn.addEventListener('click', async () => {
-    if (!confirm('Supprimer ce rôle ?')) return;
-    try {
-      await api(`/admin/roles/${btn.dataset.delRole}`, { method: 'DELETE' });
-      TAB_LOADERS.roles();
-    } catch (err) { say($('#roles-msg'), err.message); }
+    if (changedRoles().length) return say(msg, 'Enregistre ou annule les modifications avant de supprimer un rôle.');
+    const r = roles.find(x => x.id === Number(btn.dataset.delRole));
+    const done = await askModal({
+      title: 'Supprimer ce rôle ?',
+      text: `<p>Le rôle <strong>${esc(r.label)}</strong> sera supprimé. Il ne doit être attribué à aucun utilisateur.</p>`,
+      confirmLabel: 'Supprimer',
+      danger: true,
+      onConfirm: async () => { await api(`/admin/roles/${r.id}`, { method: 'DELETE' }); },
+    });
+    if (done) TAB_LOADERS.roles({ text: 'Rôle supprimé.', ok: true });
   }));
-  $('#new-role').addEventListener('submit', async e => {
+
+  panel.querySelector('#new-role').addEventListener('submit', async e => {
     e.preventDefault();
-    const f = e.target.elements;
+    const f = e.target;
     try {
-      await api('/admin/roles', { method: 'POST', body: { name: f.namedItem('name').value, label: f.namedItem('label').value } });
-      TAB_LOADERS.roles();
-    } catch (err) { say($('#roles-msg'), err.message); }
+      await api('/admin/roles', { method: 'POST', body: { name: f.elements.name.value, label: f.elements.label.value } });
+      TAB_LOADERS.roles({ text: 'Rôle créé.', ok: true });
+    } catch (err) {
+      say(msg, err.message);
+    }
   });
 };
 
 TAB_LOADERS.visibility = async () => {
-  const [{ levels }, roles] = await Promise.all([api('/admin/visibility'), loadRoles()]);
+  const [{ levels }, allRoles] = await Promise.all([api('/admin/visibility'), loadRoles()]);
+  // Administrateur : toujours coché et grisé. Webmaster : colonne masquée (tous les droits).
+  const roles = allRoles.filter(r => r.name !== 'webmaster');
   const panel = document.querySelector('[data-panel="visibility"]');
   panel.innerHTML = `
     <p class="muted">Pour chaque niveau de visibilité, cochez les rôles qui voient les galeries concernées.</p>
@@ -1944,9 +2089,9 @@ TAB_LOADERS.visibility = async () => {
       <thead><tr><th>Niveau</th>${roles.map(r => `<th>${esc(r.label)}</th>`).join('')}<th></th></tr></thead>
       <tbody>${levels.map(l => `
         <tr data-level="${l.visibility}">
-          <td>${esc(l.visibility)}</td>
-          ${roles.map(r => `<td><input type="checkbox" name="role" value="${r.id}"${l.roleIds.includes(r.id) ? ' checked' : ''}></td>`).join('')}
-          <td><button class="secondary" data-save-level="${l.visibility}">Enregistrer</button></td>
+          <td>${esc(GALLERY_VISIBILITY_LABELS[l.visibility] || l.visibility)}</td>
+          ${roles.map(r => `<td><input type="checkbox" name="role" value="${r.id}"${(r.name === 'admin' || l.roleIds.includes(r.id)) ? ' checked' : ''}${(r.name === 'admin' || l.visibility === 'personne') ? ' disabled' : ''}></td>`).join('')}
+          <td>${l.visibility === 'personne' ? '<span class="muted">Aucun rôle : galerie masquée</span>' : '<button class="secondary" data-save-level="' + l.visibility + '">Enregistrer</button>'}</td>
         </tr>`).join('')}</tbody>
     </table></div>`;
 
@@ -2297,11 +2442,25 @@ async function pageAdmin() {
 // Les vignettes cliquables (data-lb="index") ouvrent l'aperçu dans la liste enregistrée par registerLightbox.
 let LB_ITEMS = [];
 
-function registerLightbox(items) {
-  LB_ITEMS = items.map(p => ({ id: p.id, title: p.title, ownerName: p.ownerName || null, previewUrl: p.previewUrl || null, fullUrl: p.fullUrl || null }));
+// Contexte de la visionneuse sur un concours, et rafraîchissement quand les notes ou les filtres changent
+let LB_CONTEXT = null;
+let LB_REFRESH = null;
+
+function registerLightbox(items, context = null) {
+  LB_CONTEXT = context;
+  LB_ITEMS = items.map(p => ({
+    id: p.id,
+    title: p.title,
+    ownerName: p.ownerName || null,
+    thumbUrl: p.thumbUrl || null,
+    previewUrl: p.previewUrl || null,
+    fullUrl: p.fullUrl || null,
+    score: hasMyScore(p) ? p.myScore : null,
+    ownPhoto: p.ownerId === ME.id,
+  }));
 }
 
-// Métadonnées affichées dans la visionneuse (panneau en haut à droite), mises en cache par photo
+// Métadonnées dans la visionneuse (panneau à droite de la photo), mises en cache par photo
 const lbInfoCache = new Map();
 
 function renderLightboxInfo(photoId, body, isCurrent) {
@@ -2322,9 +2481,11 @@ function renderLightboxInfo(photoId, body, isCurrent) {
   });
 }
 
+// Visionneuse. Sur un concours (LB_CONTEXT), elle reprend la note, le tri, le filtre et un bandeau de miniatures.
 function openLightbox(startIndex) {
   if (!LB_ITEMS.length) return;
   let current = startIndex;
+  const ctx = LB_CONTEXT;
   const overlay = document.createElement('div');
   overlay.className = 'lightbox';
   overlay.setAttribute('role', 'dialog');
@@ -2336,10 +2497,16 @@ function openLightbox(startIndex) {
         <span class="lb-author"></span>
       </span>
       <span class="lb-actions">
-        <button class="lb-small" data-lb-info title="Métadonnées" aria-expanded="false">ⓘ</button>
+        ${ctx && ctx.anonymous ? '' : '<button class="lb-small" data-lb-info title="Métadonnées" aria-expanded="false">ⓘ</button>'}
         <button class="lb-close" data-lb-close aria-label="Fermer">✕</button>
       </span>
     </div>
+    ${ctx ? `<div class="lb-tools">
+      ${noteFilterHtml()}
+      ${sortButtonsHtml()}
+      ${ctx.canScore ? '<label class="lb-note">Ma note <input type="number" min="0" max="20" step="1" inputmode="numeric" class="lb-note-input" data-lb-note aria-label="Ma note"></label>' : ''}
+      <span class="score-msg muted" role="status"></span>
+    </div>` : ''}
     <div class="lb-main">
       <div class="lb-stage">
         <button class="lb-nav" data-lb-prev aria-label="Photo précédente">‹</button>
@@ -2350,7 +2517,8 @@ function openLightbox(startIndex) {
         <p class="lb-info-head"><strong>Métadonnées</strong></p>
         <div class="lb-info-body"></div>
       </aside>
-    </div>`;
+    </div>
+    ${ctx ? '<div class="lb-strip"></div>' : ''}`;
   document.body.appendChild(overlay);
   document.body.style.overflow = 'hidden';
 
@@ -2358,27 +2526,58 @@ function openLightbox(startIndex) {
   const infoBox = overlay.querySelector('.lb-info');
   const infoBody = infoBox.querySelector('.lb-info-body');
   const infoBtn = overlay.querySelector('[data-lb-info]');
+  const noteInput = overlay.querySelector('[data-lb-note]');
+  const strip = overlay.querySelector('.lb-strip');
+
+  // Défilement automatique du bandeau quand la souris est près de l'un de ses bords
+  let edgeDir = 0;
+  const edgeTimer = setInterval(() => { if (edgeDir && strip) strip.scrollLeft += edgeDir * 18; }, 16);
+  if (strip) {
+    strip.addEventListener('mousemove', e => {
+      const r = strip.getBoundingClientRect();
+      const zone = 90;
+      const left = e.clientX - r.left;
+      const right = r.right - e.clientX;
+      edgeDir = left < zone ? -(1 - left / zone) : right < zone ? (1 - right / zone) : 0;
+    });
+    strip.addEventListener('mouseleave', () => { edgeDir = 0; });
+  }
+
   const show = () => {
     const item = LB_ITEMS[current];
     overlay.querySelector('.lb-title').textContent = item.title;
     overlay.querySelector('.lb-author').textContent = item.ownerName ? `Par ${item.ownerName}` : '';
     img.alt = item.title;
-    // Panneau des métadonnées ouvert : il suit la photo affichée
-    if (!infoBox.hidden) renderLightboxInfo(item.id, infoBody, () => LB_ITEMS[current] && LB_ITEMS[current].id === item.id);
     // Pleine qualité quand l'utilisateur y a droit (tout sauf visiteur), sinon l'aperçu
     const src = item.fullUrl || item.previewUrl;
     img.src = src || '';
     img.style.visibility = src ? 'visible' : 'hidden';
     overlay.querySelector('[data-lb-prev]').hidden = LB_ITEMS.length < 2;
     overlay.querySelector('[data-lb-next]').hidden = LB_ITEMS.length < 2;
+    if (noteInput) {
+      noteInput.value = item.score ?? '';
+      noteInput.dataset.photo = item.id;
+      noteInput.disabled = item.ownPhoto;
+    }
+    if (infoBtn && !infoBox.hidden) renderLightboxInfo(item.id, infoBody, () => LB_ITEMS[current] && LB_ITEMS[current].id === item.id);
+    if (strip) {
+      strip.innerHTML = LB_ITEMS.map((it, i) => `<button type="button" class="lb-thumb${i === current ? ' is-current' : ''}" data-lb-jump="${i}" aria-label="Photo ${i + 1}"><span style="background-image:url('${it.thumbUrl || ''}')"></span>${it.score != null ? `<b class="lb-thumb-score">${it.score}</b>` : ''}</button>`).join('');
+      strip.classList.toggle('is-filtered', NOTE_FILTER.size > 0);
+      const cur = strip.querySelector('.is-current');
+      if (cur) cur.scrollIntoView({ block: 'nearest', inline: 'center' });
+    }
+    syncNoteUI();
   };
   const step = d => { current = (current + d + LB_ITEMS.length) % LB_ITEMS.length; show(); };
   const close = () => {
     overlay.remove();
     document.body.style.overflow = '';
     document.removeEventListener('keydown', onKey);
+    clearInterval(edgeTimer);
+    LB_REFRESH = null;
   };
   const onKey = e => {
+    if (e.target && e.target.matches && e.target.matches('input')) return; // pas de flèches pendant la saisie
     if (e.key === 'Escape') close();
     if (e.key === 'ArrowLeft') step(-1);
     if (e.key === 'ArrowRight') step(1);
@@ -2388,6 +2587,8 @@ function openLightbox(startIndex) {
     if (e.target.closest('[data-lb-close]')) return close();
     if (e.target.closest('[data-lb-prev]')) return step(-1);
     if (e.target.closest('[data-lb-next]')) return step(1);
+    const jump = e.target.closest('[data-lb-jump]');
+    if (jump) { current = Number(jump.dataset.lbJump); return show(); }
     if (e.target.closest('[data-lb-info]')) {
       infoBox.hidden = !infoBox.hidden;
       infoBtn.setAttribute('aria-expanded', String(!infoBox.hidden));
@@ -2400,12 +2601,139 @@ function openLightbox(startIndex) {
     if (e.target.classList.contains('lb-stage')) close();
   });
   document.addEventListener('keydown', onKey);
+
+  // Après un changement de note, de tri ou de filtre : la photo courante reste affichée si elle est toujours là
+  LB_REFRESH = () => {
+    if (!LB_ITEMS.length) return close();
+    const keepId = LB_ITEMS[current] ? LB_ITEMS[current].id : null;
+    const idx = LB_ITEMS.findIndex(i => i.id === keepId);
+    current = idx >= 0 ? idx : 0;
+    show();
+  };
   show();
 }
 
+document.addEventListener('keydown', e => {
+  if (e.target && e.target.matches && e.target.matches('input[data-photo], .lb-note-input, .cmp-note') && ['.', ',', 'e', 'E', '+', '-'].includes(e.key)) e.preventDefault();
+});
+
+// ---------- Comparaison de photos côte à côte (2 à 4, en plein écran) ----------
+let COMPARE_IDS = [];      // photos sélectionnées, dans l'ordre de sélection
+let COMPARE_OPEN = false;
+const COMPARE_MAX = 4;
+
+// Barre de sélection : visible dès 2 photos choisies
+function renderCompareBar() {
+  COMPARE_IDS = COMPARE_IDS.filter(id => CONTEST_VIEW && CONTEST_VIEW.photos.some(p => p.id === id));
+  let bar = document.getElementById('compare-bar');
+  if (!bar) {
+    bar = document.createElement('div');
+    bar.id = 'compare-bar';
+    bar.className = 'save-bar';
+    bar.innerHTML = `<span id="compare-text" class="save-bar-text"></span>
+      <button type="button" id="compare-open">Comparer</button>
+      <button type="button" class="secondary" id="compare-clear">Vider la sélection</button>`;
+    bar.querySelector('#compare-open').addEventListener('click', openCompare);
+    bar.querySelector('#compare-clear').addEventListener('click', () => { COMPARE_IDS = []; redrawContest(); });
+    document.body.appendChild(bar);
+  }
+  bar.hidden = COMPARE_IDS.length < 2;
+  bar.querySelector('#compare-text').textContent = `${COMPARE_IDS.length} photo(s) sélectionnée(s), maximum ${COMPARE_MAX}`;
+  bar.querySelector('#compare-open').disabled = COMPARE_IDS.length < 2;
+}
+
+function compareCellsHtml() {
+  const canScore = Boolean(CONTEST_VIEW.contest.me.canScore);
+  return COMPARE_IDS.map(id => {
+    const p = CONTEST_VIEW.photos.find(x => x.id === id);
+    const src = p.fullUrl || p.previewUrl || '';
+    const own = p.ownerId === ME.id;
+    const note = canScore && !own
+      ? `<input type="number" min="0" max="20" step="1" inputmode="numeric" class="cmp-note" data-photo="${p.id}" value="${hasMyScore(p) ? p.myScore : ''}" aria-label="Ma note">`
+      : (hasMyScore(p) ? `<span>Ma note : ${p.myScore}</span>` : '<span class="muted">Non notée</span>');
+    return `<figure class="cmp-cell">
+        <img src="${src}" alt="${esc(p.title)}">
+        <figcaption><span>${esc(p.title)}${p.author ? ` · ${esc(p.author)}` : ''}</span>${note}</figcaption>
+      </figure>`;
+  }).join('');
+}
+
+function openCompare() {
+  if (COMPARE_IDS.length < 2) return;
+  COMPARE_OPEN = true;
+  const overlay = document.createElement('div');
+  overlay.id = 'compare-overlay';
+  overlay.className = 'lightbox compare';
+  overlay.setAttribute('role', 'dialog');
+  overlay.setAttribute('aria-modal', 'true');
+  overlay.innerHTML = `<div class="lb-bar">
+      <span class="lb-title" id="compare-title"></span>
+      <span class="lb-actions"><button class="lb-close" data-compare-close aria-label="Fermer">✕</button></span>
+    </div>
+    <div class="cmp-grid" id="compare-grid"></div>`;
+  overlay.addEventListener('click', e => { if (e.target.closest('[data-compare-close]')) closeCompare(); });
+  document.body.appendChild(overlay);
+  document.body.style.overflow = 'hidden';
+  document.addEventListener('keydown', compareKey);
+  refreshCompare();
+}
+
+function closeCompare() {
+  COMPARE_OPEN = false;
+  const overlay = document.getElementById('compare-overlay');
+  if (overlay) overlay.remove();
+  document.body.style.overflow = '';
+  document.removeEventListener('keydown', compareKey);
+}
+
+function compareKey(e) {
+  if (e.target && e.target.matches && e.target.matches('input')) return;
+  if (e.key === 'Escape') closeCompare();
+}
+
+// Redessine les photos comparées (après une note, une sélection ou un changement de filtre)
+function refreshCompare() {
+  if (!COMPARE_OPEN) return;
+  const grid = document.getElementById('compare-grid');
+  if (!grid) return;
+  const n = COMPARE_IDS.length;
+  if (n < 2) return closeCompare();
+  grid.className = `cmp-grid n${n}`;
+  grid.innerHTML = compareCellsHtml();
+  document.getElementById('compare-title').textContent = `Comparaison de ${n} photos`;
+}
+
+
+// Clics et changements des commandes de tri, de filtre et de note (tableau et visionneuse)
 document.addEventListener('click', e => {
   const thumb = e.target.closest('[data-lb]');
-  if (thumb) openLightbox(Number(thumb.dataset.lb));
+  if (thumb) return openLightbox(Number(thumb.dataset.lb));
+  const sort = e.target.closest('[data-sort]');
+  if (sort) {
+    const v = sort.dataset.sort;
+    NOTE_SORT = NOTE_SORT === v ? null : v;
+    return redrawContest();
+  }
+  if (e.target.closest('[data-note-filter-clear]')) {
+    NOTE_FILTER.clear();
+    return redrawContest();
+  }
+});
+
+document.addEventListener('change', e => {
+  const t = e.target;
+  if (!t.matches) return;
+  if (t.matches('[data-compare]')) {
+    const id = Number(t.dataset.compare);
+    if (t.checked) { if (COMPARE_IDS.length < COMPARE_MAX && !COMPARE_IDS.includes(id)) COMPARE_IDS.push(id); }
+    else COMPARE_IDS = COMPARE_IDS.filter(x => x !== id);
+    return redrawContest();
+  }
+  if (t.matches('[data-note-filter]')) {
+    if (t.checked) NOTE_FILTER.add(t.dataset.noteFilter); else NOTE_FILTER.delete(t.dataset.noteFilter);
+    return redrawContest();
+  }
+  if (t.matches('#photo-table input[data-photo], .lb-note-input, .cmp-note')) saveScore(Number(t.dataset.photo), t.value, t);
 });
 
 // ---------- Outils d'une photo : rotation, RAW, suppression ----------
