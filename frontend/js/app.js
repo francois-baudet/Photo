@@ -173,8 +173,62 @@ const ERRORS = {
   classement_invalide: 'Classement invalide.',
   concours_invalide: 'Concours invalide.',
   titre_banniere_invalide: 'Titre de la bannière invalide (80 caractères maximum).',
-  sous_titre_invalide: 'Sous-titre invalide (200 caractères maximum).',
+  sous_titre_invalide: 'Sous-titre invalide (300 caractères maximum).',
   logo_invalide: 'Réglage du logo invalide.',
+  disposition_invalide: 'Disposition invalide.',
+  module_inconnu: 'Module introuvable : rechargez la page.',
+  espacement_invalide: 'Espace entre les modules invalide (0 à 48 px).',
+  largeur_invalide: 'Largeur de page invalide.',
+  affichage_invalide: 'Affichage invalide.',
+  fond_invalide: 'Source de la photo de fond invalide.',
+  galerie_invalide: 'Galerie invalide.',
+  photo_invalide: 'Photo invalide.',
+  photo_fond_invalide: 'Photo de fond invalide.',
+  hauteur_banniere_invalide: 'Hauteur de bannière invalide.',
+  alignement_invalide: 'Alignement invalide.',
+  position_texte_invalide: 'Position du texte invalide.',
+  voile_invalide: 'Voile invalide (0 à 90 %).',
+  slash_invalide: 'Réglage de la barre oblique invalide.',
+  decoupe_invalide: 'Réglage de la découpe invalide.',
+  effet_invalide: 'Effet invalide.',
+  boutons_invalides: 'Deux boutons au maximum.',
+  bouton_libelle_invalide: 'Texte de bouton invalide (40 caractères maximum).',
+  bouton_url_invalide: 'Lien de bouton invalide : https://… ou chemin du site commençant par /.',
+  chapo_invalide: 'Texte d’introduction invalide (300 caractères maximum).',
+  style_invalide: 'Style invalide.',
+  couleur_invalide: 'Couleur invalide.',
+  marges_invalides: 'Marges invalides.',
+  taille_titre_invalide: 'Taille de titre invalide.',
+  animation_invalide: 'Animation invalide.',
+  mobile_invalide: 'Réglage mobile invalide.',
+  ordre_photos_invalide: 'Ordre des photos invalide.',
+  ordre_galeries_invalide: 'Ordre des galeries invalide.',
+  ajustement_invalide: 'Cadrage invalide.',
+  transition_photos_invalide: 'Transition invalide.',
+  colonnes_module_invalides: 'Nombre de colonnes invalide.',
+  extrait_invalide: 'Longueur d’extrait invalide (0 à 2000).',
+  taille_texte_invalide: 'Taille invalide.',
+  chiffres_invalides: 'Choisissez au moins un chiffre.',
+  texte_invalide: 'Texte invalide (500 caractères maximum).',
+  libelle_invalide: 'Texte du bouton invalide (40 caractères maximum).',
+  texte_long_invalide: 'Texte invalide (3000 caractères maximum).',
+  position_image_invalide: 'Place de la photo invalide.',
+  proportion_invalide: 'Largeur de la photo invalide.',
+  video_invalide: 'Adresse de vidéo non reconnue : lien YouTube, Vimeo ou Dailymotion.',
+  format_invalide: 'Format invalide.',
+  legende_texte_invalide: 'Légende invalide (200 caractères maximum).',
+  coordonnees_invalides: 'Coordonnées invalides : deux nombres, latitude puis longitude (ex. 43.6463, 0.5857).',
+  zoom_invalide: 'Zoom invalide (3 à 19).',
+  adresse_invalide: 'Adresse invalide (300 caractères maximum).',
+  telephone_invalide: 'Téléphone invalide (40 caractères maximum).',
+  reunions_invalides: 'Réunions : 500 caractères maximum.',
+  reseau_invalide: 'Lien de réseau social invalide : il doit commencer par https://.',
+  source_invalide: 'Source du compte à rebours invalide.',
+  libelle_compte_invalide: 'Libellé invalide (80 caractères maximum).',
+  fin_compte_invalide: 'Message de fin invalide (120 caractères maximum).',
+  faq_invalide: 'Questions invalides : 30 au maximum, une question par ligne avant le « | ».',
+  forme_invalide: 'Forme invalide.',
+  ordre_photographes_invalide: 'Ordre invalide.',
   visibilite_invalide: 'Visibilité invalide.',
   identifiants_invalides: 'Identifiant ou mot de passe incorrect.',
   identifiant_ou_mot_de_passe_manquant: 'Renseignez l’identifiant et le mot de passe.',
@@ -328,89 +382,307 @@ function requireLogin() {
   return false;
 }
 
-// ---------- Accueil : grille de modules ----------
+// ---------- Accueil : bannière et grille de modules ----------
 const MODULE_LABELS = {
-  calendrier: 'Calendrier', carrousel: 'Carrousel de photos', billet: 'Billet',
+  calendrier: 'Calendrier', carrousel: 'Photos (carrousel, mosaïque, bande)', billet: 'Billet',
   billets: 'Liste de billets', texte: 'Texte libre',
   liens: 'Partenaires et liens utiles', resultats: 'Résultats du concours',
+  photo: 'Photo à la une', galeries: 'Galeries', chiffres: 'Chiffres clés',
+  concours: 'Concours en cours', bouton: 'Appel à l’action (bouton)', titre: 'Titre de section',
+  presentation: 'Présentation (photo et texte)', video: 'Vidéo', carte: 'Carte et lieu',
+  contact: 'Contact et réseaux sociaux', compte: 'Compte à rebours', faq: 'Questions fréquentes',
+  separateur: 'Séparateur', photographes: 'Photographes du club', coups_de_coeur: 'Coups de cœur',
+  activite: 'Activité récente',
 };
+// Date relative courte : « aujourd'hui », « hier », « il y a 3 jours », sinon la date
+const relTime = d => {
+  const days = Math.floor((new Date().setHours(0, 0, 0, 0) - new Date(d).setHours(0, 0, 0, 0)) / 864e5);
+  return days <= 0 ? 'aujourd’hui' : days === 1 ? 'hier' : days < 30 ? `il y a ${days} jours` : fmtDate(d);
+};
+const RESEAUX_LABELS = { facebook: 'Facebook', instagram: 'Instagram', flickr: 'Flickr', youtube: 'YouTube', site: 'Site web' };
 const fmtDateTime = d => (d ? new Date(d).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) : '');
+const HOME_WIDTHS = { etroite: '960px', normale: '1280px', large: '1600px', pleine: '100vw' };
 
 // Position d'un module dans la grille : variables lues par le CSS (.hm)
 const placeStyle = m => `--x:${m.x};--y:${m.y};--w:${m.w};--h:${m.h};--order:${m.y * 100 + m.x}`;
 
-async function pageHome() {
-  const { hero, grid, modules } = await api('/home').catch(() => ({
-    hero: { titre: 'Club photo', sousTitre: '', logo: false }, grid: { columns: 12, rowHeight: 80 }, modules: [],
-  }));
-  document.title = hero.titre;
-  $('#hero').innerHTML = `
+// Classes d'apparence d'un module (réglages communs à tous les types)
+function moduleLook(m) {
+  const p = m.params || {};
+  const cls = [
+    'hm', `hm-${m.type}`, `hm-s-${p.style || 'carte'}`, `hm-c-${p.couleur || 'rouge'}`,
+    `hm-a-${p.align || 'gauche'}`, `hm-p-${p.padding || 'normale'}`, `hm-t-${p.titreTaille || 'normal'}`,
+  ];
+  if (p.masquerMobile) cls.push('hm-hide-mobile');
+  if (p.animation && p.animation !== 'aucune') cls.push('hm-anim', `hm-anim-${p.animation}`);
+  const bg = m.data && m.data.fondUrl;
+  if (bg) cls.push('hm-has-bg');
+  return { cls: cls.join(' '), style: placeStyle(m) + (bg ? `;--hm-bg:url('${bg}')` : '') };
+}
+
+// Bannière : photo de fond, hauteur, alignement, voile, découpe, boutons
+function renderHero(el, hero) {
+  if (hero.afficher === false) { el.hidden = true; el.innerHTML = ''; return; }
+  el.hidden = false;
+  el.className = [
+    'hero', `hero-h-${hero.hauteur || 'grande'}`, `hero-a-${hero.align || 'gauche'}`, `hero-v-${hero.position || 'bas'}`,
+    hero.slash === false ? 'hero-no-slash' : '', hero.decoupe === false ? 'hero-no-cut' : '',
+    hero.effet === 'zoom' ? 'hero-zoom' : '', hero.image ? '' : 'hero-plain',
+  ].filter(Boolean).join(' ');
+  el.style.setProperty('--hero-voile', String((hero.voile ?? 50) / 100));
+  const buttons = (hero.boutons || []).map(b => `
+    <a class="hero-btn${b.style === 'contour' ? ' is-outline' : ''}" href="${esc(b.url)}"${/^https?:/.test(b.url) ? ' target="_blank" rel="noopener"' : ''}>${esc(b.libelle)}</a>`).join('');
+  el.innerHTML = `
+    ${hero.image ? `<div class="hero-bg" style="background-image:url('${hero.image}')"></div>` : ''}
     <div class="hero-inner">
       ${hero.logo ? '<img class="hero-logo" src="/assets/logo/logo.png" alt="">' : ''}
       <h1>${esc(hero.titre)}</h1>
       ${hero.sousTitre ? `<p>${esc(hero.sousTitre)}</p>` : ''}
+      ${buttons ? `<div class="hero-actions">${buttons}</div>` : ''}
     </div>`;
-  // Bandeau : photo de la première galerie visible, dans l'ordre du club
-  api('/galleries').then(({ galleries }) => {
-    const g = galleries.find(x => x.thumbIds && x.thumbIds.length);
-    if (g) $('#hero').style.backgroundImage = `url('/api/photos/${g.thumbIds[0]}/preview')`;
-  }).catch(() => {});
+}
+
+async function pageHome() {
+  const { hero, grid, modules } = await api('/home').catch(() => ({
+    hero: { titre: 'Club photo', sousTitre: '', logo: false }, grid: { columns: 12, rowHeight: 80, gap: 24 }, modules: [],
+  }));
+  document.title = hero.titre;
+  renderHero($('#hero'), hero);
+  $('#main').style.setProperty('--max', HOME_WIDTHS[grid.largeur] || HOME_WIDTHS.normale);
   $('#home-grid').innerHTML = modules.length
-    ? `<div class="home-grid" style="--cols:${grid.columns};--row-h:${grid.rowHeight}px">${
-        modules.map(m => `<section class="hm" style="${placeStyle(m)}">${moduleHTML(m)}</section>`).join('')
+    ? `<div class="home-grid" style="--cols:${grid.columns};--row-h:${grid.rowHeight}px;--hg-gap:${grid.gap ?? 24}px">${
+        modules.map(m => {
+          const look = moduleLook(m);
+          return `<section class="${look.cls}" style="${look.style}">${moduleHTML(m)}</section>`;
+        }).join('')
       }</div>`
     : '<p class="muted">Aucun module n’est activé sur la page d’accueil.</p>';
+  // Vignettes inaccessibles pour ce visiteur : on les retire plutôt que d'afficher une image cassée
+  $('#home-grid').querySelectorAll('img').forEach(img => img.addEventListener('error', () => img.remove()));
   setupCarousels();
+  setupHomeEffects();
+  setupCountdowns();
 }
+
+// Comptes à rebours : mis à jour chaque seconde, message de fin une fois la date passée
+function setupCountdowns() {
+  const boxes = [...document.querySelectorAll('[data-countdown]')];
+  if (!boxes.length) return;
+  const tick = () => boxes.forEach(box => {
+    const left = new Date(box.dataset.countdown) - Date.now();
+    if (left <= 0) {
+      box.querySelector('.hm-count-units').innerHTML = `<p class="hm-count-end">${esc(box.dataset.fin)}</p>`;
+      return;
+    }
+    const s = Math.floor(left / 1000);
+    const values = { jours: Math.floor(s / 86400), heures: Math.floor(s / 3600) % 24, minutes: Math.floor(s / 60) % 60, secondes: s % 60 };
+    box.querySelectorAll('[data-unit]').forEach(u => {
+      u.querySelector('strong').textContent = String(values[u.dataset.unit]).padStart(u.dataset.unit === 'jours' ? 1 : 2, '0');
+    });
+  });
+  tick();
+  setInterval(tick, 1000);
+}
+
+// Extrait d'un texte : coupé au dernier mot avant la limite (0 = texte entier)
+const excerpt = (text, max) => {
+  if (!max || !text || text.length <= max) return text || '';
+  const cut = text.slice(0, max);
+  return `${cut.slice(0, Math.max(cut.lastIndexOf(' '), max - 20))}…`;
+};
 
 // Contenu d'un module, selon son type (données déjà résolues par le serveur)
 function moduleHTML(m) {
-  const title = m.params.titre ? `<h2 class="hm-title">${esc(m.params.titre)}</h2>` : '';
+  const P = m.params || {};
+  const D = m.data || {};
+  const head = (P.titre && m.type !== 'titre' ? `<h2 class="hm-title">${esc(P.titre)}</h2>` : '')
+    + (P.chapo && m.type !== 'titre' ? `<p class="hm-chapo">${esc(P.chapo)}</p>` : '');
+  const empty = text => `${head}<p class="muted">${text}</p>`;
   const post = p => `
     <h3>${esc(p.title)}</h3>
-    <div style="white-space:pre-line">${esc(p.body)}</div>
-    <p class="muted">${esc(p.author)}${p.publishedAt ? ' · ' + fmtDate(p.publishedAt) : ''}</p>`;
+    <div class="hm-post-body">${esc(excerpt(p.body, P.extrait))}</div>
+    ${P.auteur === false ? '' : `<p class="muted hm-meta">${esc(p.author)}${p.publishedAt ? ' · ' + fmtDate(p.publishedAt) : ''}</p>`}`;
   switch (m.type) {
+    case 'titre':
+      return `<div class="hm-section">
+        <h2 class="hm-section-title${P.trait === false ? '' : ' with-slash'}">${esc(P.titre || '')}</h2>
+        ${P.chapo ? `<p class="hm-chapo">${esc(P.chapo)}</p>` : ''}</div>`;
     case 'calendrier':
-      return title + calendarHTML(m.data.events || [], m.params.nombre || 5);
+      return head + calendarHTML(D.events || [], P.nombre || 5, P.grille !== false);
     case 'carrousel':
-      return title + carouselHTML(m);
+      return head + carouselHTML(m);
     case 'billet':
-      return title + (m.data.post ? post(m.data.post) : '<p class="muted">Pas encore de billet.</p>');
+      return D.post ? head + `<article class="hm-post">${post(D.post)}</article>` : empty('Pas encore de billet.');
     case 'billets':
-      return title + ((m.data.posts || []).length
-        ? m.data.posts.map(p => `<article class="hm-post">${post(p)}</article>`).join('')
-        : '<p class="muted">Pas encore de billet.</p>');
+      return (D.posts || []).length
+        ? head + `<div class="hm-posts" style="--pcols:${P.colonnes || 1}">${D.posts.map(p => `<article class="hm-post">${post(p)}</article>`).join('')}</div>`
+        : empty('Pas encore de billet.');
     case 'texte':
-      return title + `<div style="white-space:pre-line">${esc(m.params.contenu || '')}</div>`;
+      return head + (P.taille === 'citation'
+        ? `<blockquote class="hm-quote">${esc(P.contenu || '')}</blockquote>`
+        : `<div class="hm-text hm-text-${P.taille || 'normal'}">${esc(P.contenu || '')}</div>`);
     case 'liens': {
-      const items = m.params.items || [];
-      return title + (items.length
-        ? `<ul class="link-list">${items.map(i => `
-            <li><a href="${esc(i.url)}" target="_blank" rel="noopener">${esc(i.titre)}</a>${
-              i.description ? `<span class="muted"> · ${esc(i.description)}</span>` : ''}</li>`).join('')}</ul>`
-        : '<p class="muted">Aucun lien pour le moment.</p>');
+      const items = P.items || [];
+      if (!items.length) return empty('Aucun lien pour le moment.');
+      const a = i => `href="${esc(i.url)}" target="_blank" rel="noopener"`;
+      if (P.affichage === 'boutons') {
+        return head + `<div class="hm-link-buttons">${items.map(i => `<a class="hm-pill" ${a(i)} title="${esc(i.description || '')}">${esc(i.titre)}</a>`).join('')}</div>`;
+      }
+      if (P.affichage === 'cartes') {
+        return head + `<div class="hm-link-cards">${items.map(i => `
+          <a class="hm-link-card" ${a(i)}><strong>${esc(i.titre)}</strong>${i.description ? `<span>${esc(i.description)}</span>` : ''}<em>${esc(new URL(i.url).hostname.replace(/^www\./, ''))} ↗</em></a>`).join('')}</div>`;
+      }
+      return head + `<ul class="link-list">${items.map(i => `
+        <li><a ${a(i)}>${esc(i.titre)}</a>${i.description ? `<span class="muted"> · ${esc(i.description)}</span>` : ''}</li>`).join('')}</ul>`;
     }
     case 'resultats': {
-      const r = m.data;
-      if (!r.contest) return title + '<p class="muted">Aucun concours clôturé pour le moment.</p>';
-      const label = 'Jury';
-      return title + `
-        <p class="muted"><a href="/pages/concours.html?id=${r.contest.id}">${esc(r.contest.title)}</a> · classement ${label.toLowerCase()}</p>
-        ${r.ranking.length
-          ? `<ol class="result-list">${r.ranking.map(p => `
-              <li><span class="result-rank">${p.rank}</span>
+      if (!D.contest) return empty('Aucun concours clôturé pour le moment.');
+      const thumb = p => (P.vignettes ? `<img class="result-thumb" src="${p.thumbUrl}" alt="" loading="lazy">` : '');
+      return head + `
+        <p class="muted"><a href="/pages/concours.html?id=${D.contest.id}">${esc(D.contest.title)}</a> · classement du jury</p>
+        ${D.ranking.length
+          ? `<ol class="result-list${P.podium ? ' is-podium' : ''}">${D.ranking.map(p => `
+              <li class="rank-${p.rank}"><span class="result-rank">${p.rank}</span>${thumb(p)}
                 <span>${esc(p.title || 'Sans titre')} <small class="muted">${esc(p.author)}</small></span>
                 <strong>${p.average}</strong></li>`).join('')}</ol>`
           : '<p class="muted">Aucune note pour ce concours.</p>'}`;
     }
+    case 'photo': {
+      const p = D.photo;
+      if (!p) return empty('Aucune photo visible pour le moment.');
+      const img = `<img src="${p.previewUrl}" alt="${esc(p.title || '')}" loading="lazy">`;
+      return head + `
+        <figure class="hm-photo fit-${P.ajustement || 'remplir'}">
+          ${P.lien === false ? img : `<a href="/pages/galerie.html?id=${p.galleryId}">${img}</a>`}
+          ${P.legende === false ? '' : `<figcaption><strong>${esc(p.title || 'Sans titre')}</strong> <span>${esc(p.author || '')} · ${esc(p.galleryTitle || '')}</span></figcaption>`}
+        </figure>`;
+    }
+    case 'galeries': {
+      const list = D.galleries || [];
+      if (!list.length) return empty('Aucune galerie visible pour le moment.');
+      const href = g => `/pages/galerie.html?id=${g.id}`;
+      if (P.affichage === 'liste') {
+        return head + `<ul class="hm-gal-list">${list.map(g => `
+          <li><a href="${href(g)}">${esc(g.title)}</a> <span class="muted">${g.photoCount} photo(s)</span></li>`).join('')}</ul>`;
+      }
+      return head + `<div class="hm-galleries" style="--gcols:${P.colonnes || 2}">${list.map(g => {
+        const ids = (g.thumbIds || []).slice(0, P.affichage === 'couverture' ? 1 : 4);
+        const cover = ids.length
+          ? `<div class="gcard-cover n${ids.length}">${ids.map(id => `<span style="background-image:url('/api/photos/${id}/thumb')"></span>`).join('')}</div>`
+          : '<div class="gcard-cover empty">Aucune photo</div>';
+        return `<a class="gcard hm-gcard${P.affichage === 'couverture' ? ' is-cover' : ''}" href="${href(g)}">${cover}
+          <div class="gcard-body"><span class="gcard-title">${esc(g.title)}</span>
+          <span class="gcard-meta">${esc(g.author)} · ${g.photoCount} photo(s)</span></div></a>`;
+      }).join('')}</div>`;
+    }
+    case 'chiffres': {
+      const labels = { membres: 'membres', galeries: 'galeries', photos: 'photos', concours: 'concours', evenements: 'évènements à venir' };
+      const c = D.chiffres || {};
+      return head + `<div class="hm-stats">${(P.elements || Object.keys(labels)).map(k => `
+        <div class="hm-stat"><strong data-count="${Number(c[k]) || 0}">${Number(c[k]) || 0}</strong><span>${labels[k]}</span></div>`).join('')}</div>`;
+    }
+    case 'concours': {
+      const list = D.contests || [];
+      if (!list.length) return empty('Aucun concours en cours.');
+      const left = d => {
+        const days = Math.ceil((new Date(d) - Date.now()) / 86400000);
+        return days > 1 ? `clôture dans ${days} jours` : days === 1 ? 'clôture demain' : 'clôture aujourd’hui';
+      };
+      return head + `<ul class="hm-contests">${list.map(c => `
+        <li><a href="/pages/concours.html?id=${c.id}"><strong>${esc(c.title)}</strong></a>
+          <span class="badge${c.status === 'ouvert' ? ' is-ok' : ''}">${c.status === 'ouvert' ? 'ouvert' : 'en pause'}</span>
+          <span class="muted">${c.photoCount} photo(s)${P.dates !== false && c.closesAt ? ` · ${left(c.closesAt)} (${fmtDate(c.closesAt)})` : ''}</span></li>`).join('')}</ul>`;
+    }
+    case 'bouton':
+      return head + `<div class="hm-cta">
+        ${P.texte ? `<p>${esc(P.texte)}</p>` : ''}
+        <a class="hm-cta-btn${P.taille === 'grand' ? ' is-big' : ''}" href="${esc(P.url || '/')}"${P.nouvelOnglet ? ' target="_blank" rel="noopener"' : ''}>${esc(P.libelle || 'Découvrir')} →</a>
+      </div>`;
+    case 'presentation': {
+      const p = D.photo;
+      const ext = /^https?:/.test(P.url || '') ? ' target="_blank" rel="noopener"' : '';
+      return `<div class="hm-pres img-${P.image || 'gauche'} prop-${P.proportion || 'moitie'}${p ? '' : ' no-img'}">
+        ${p ? `<div class="hm-pres-img"><img src="${p.previewUrl}" alt="${esc(p.title || '')}" loading="lazy"></div>` : ''}
+        <div class="hm-pres-text">${head}
+          ${P.texte ? `<div class="hm-text">${esc(P.texte)}</div>` : ''}
+          ${P.libelle && P.url ? `<p><a class="hm-cta-btn" href="${esc(P.url)}"${ext}>${esc(P.libelle)} →</a></p>` : ''}
+        </div></div>`;
+    }
+    case 'video':
+      if (!P.embed) return empty('Aucune vidéo choisie.');
+      return head + `<div class="hm-video" style="--ratio:${(P.format || '16:9').replace(':', ' / ')}">
+          <iframe src="${esc(P.embed)}" title="${esc(P.titre || 'Vidéo')}" loading="lazy" allowfullscreen
+            allow="accelerometer; encrypted-media; gyroscope; picture-in-picture; fullscreen" referrerpolicy="strict-origin-when-cross-origin"></iframe>
+        </div>${P.legende ? `<p class="muted hm-meta">${esc(P.legende)}</p>` : ''}`;
+    case 'carte': {
+      if (P.lat === null || P.lat === undefined) return empty(P.adresse ? esc(P.adresse) : 'Aucun lieu indiqué.');
+      const d = 0.006 * Math.pow(2, 15 - (P.zoom || 15));
+      const bbox = [P.lon - d * 1.6, P.lat - d, P.lon + d * 1.6, P.lat + d].map(v => v.toFixed(6)).join('%2C');
+      return head + `<div class="hm-map"><iframe title="Carte" loading="lazy"
+          src="https://www.openstreetmap.org/export/embed.html?bbox=${bbox}&amp;layer=mapnik&amp;marker=${P.lat}%2C${P.lon}"></iframe></div>
+        ${P.adresse ? `<p class="hm-meta">${esc(P.adresse)}</p>` : ''}
+        ${P.itineraire === false ? '' : `<p class="hm-meta"><a href="https://www.openstreetmap.org/directions?to=${P.lat}%2C${P.lon}" target="_blank" rel="noopener">Itinéraire ↗</a></p>`}`;
+    }
+    case 'contact': {
+      const R = P.reseaux || {};
+      const rows = [
+        P.adresse && ['Adresse', esc(P.adresse)],
+        P.email && ['E-mail', `<a href="mailto:${esc(P.email)}">${esc(P.email)}</a>`],
+        P.telephone && ['Téléphone', `<a href="tel:${esc(P.telephone.replace(/[^\d+]/g, ''))}">${esc(P.telephone)}</a>`],
+        P.reunions && ['Réunions', esc(P.reunions)],
+      ].filter(Boolean);
+      const nets = Object.keys(RESEAUX_LABELS).filter(k => R[k])
+        .map(k => `<a class="hm-pill" href="${esc(R[k])}" target="_blank" rel="noopener">${RESEAUX_LABELS[k]}</a>`).join('');
+      if (!rows.length && !nets) return empty('Coordonnées à compléter.');
+      return head + `${rows.length ? `<dl class="hm-contact">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>` : ''}
+        ${nets ? `<div class="hm-link-buttons">${nets}</div>` : ''}`;
+    }
+    case 'compte': {
+      const target = P.source === 'date' ? P.date : D.event && D.event.startsAt;
+      const label = P.libelle || (P.source !== 'date' && D.event ? D.event.title : '');
+      if (!target) return empty('Aucun évènement à venir.');
+      const units = ['jours', 'heures', 'minutes', ...(P.secondes === false ? [] : ['secondes'])];
+      return head + `<div class="hm-countdown" data-countdown="${esc(target)}" data-fin="${esc(P.fin || 'C’est maintenant !')}">
+          ${label ? `<p class="hm-count-label">${esc(label)}</p>` : ''}
+          <div class="hm-count-units">${units.map(u => `<div data-unit="${u}"><strong>–</strong><span>${u}</span></div>`).join('')}</div>
+          <p class="muted hm-meta">${fmtDateTime(target)}${P.source !== 'date' && D.event && D.event.location ? ` · ${esc(D.event.location)}` : ''}</p>
+        </div>`;
+    }
+    case 'faq': {
+      const items = P.items || [];
+      if (!items.length) return empty('Aucune question pour le moment.');
+      return head + `<div class="hm-faq">${items.map((i, k) => `
+        <details${k === 0 && P.premiereOuverte ? ' open' : ''}><summary>${esc(i.question)}</summary><div class="hm-text">${esc(i.reponse)}</div></details>`).join('')}</div>`;
+    }
+    case 'separateur':
+      return head + `<div class="hm-sep sep-${P.forme || 'slash'}" role="separator"></div>`;
+    case 'photographes': {
+      const list = D.photographers || [];
+      if (!list.length) return empty('Aucun photographe pour le moment.');
+      return head + `<ul class="hm-people">${list.map(p => `
+        <li>${P.vignette !== false && p.lastPhotoId
+          ? `<span class="hm-avatar" style="background-image:url('/api/photos/${p.lastPhotoId}/thumb')"></span>`
+          : `<span class="hm-avatar is-initial">${esc((p.name || '?').charAt(0).toUpperCase())}</span>`}
+          <span><strong>${esc(p.name)}</strong><small class="muted">${p.photoCount} photo(s)</small></span></li>`).join('')}</ul>`;
+    }
+    case 'coups_de_coeur':
+      return (D.photos || []).length ? head + carouselHTML(m) : empty('Aucun coup de cœur pour le moment.');
+    case 'activite': {
+      const list = D.activity || [];
+      if (!list.length) return empty('Aucune activité récente.');
+      return head + `<ul class="hm-activity">${list.map(a => `
+        <li><div><strong>${esc(a.author)}</strong> a ajouté ${a.count} photo${a.count > 1 ? 's' : ''} dans
+          <a href="/pages/galerie.html?id=${a.galleryId}">${esc(a.galleryTitle)}</a> <small class="muted">· ${relTime(a.at)}</small></div>
+          ${P.vignettes === false ? '' : `<div class="hm-act-thumbs">${(a.photoIds || []).map(id => `
+            <a href="/pages/galerie.html?id=${a.galleryId}"><img src="/api/photos/${id}/thumb" alt="" loading="lazy"></a>`).join('')}</div>`}</li>`).join('')}</ul>`;
+    }
     default:
-      return '';
+      return head;
   }
 }
 
 // Mois courant en grille (semaine du lundi) et prochains évènements
-function calendarHTML(events, nombre) {
+function calendarHTML(events, nombre, grille = true) {
   const now = new Date();
   const year = now.getFullYear();
   const month = now.getMonth();
@@ -436,43 +708,92 @@ function calendarHTML(events, nombre) {
     ? `<ul class="cal-list">${upcoming.map(e => `<li><strong>${fmtDateTime(e.startsAt)}</strong> ${esc(e.title)}${
         e.location ? ` <span class="muted">· ${esc(e.location)}</span>` : ''}</li>`).join('')}</ul>`
     : '<p class="muted">Aucun évènement à venir.</p>';
+  if (!grille) return list;
   const monthName = now.toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
   return `<p class="muted">${esc(monthName)}</p><div class="cal-grid">${cells}</div>${list}`;
 }
 
+// Photos : diaporama (fondu, glissé ou zoom), mosaïque de vignettes ou bande défilante
 function carouselHTML(m) {
-  const photos = m.data.photos || [];
+  const P = m.params || {};
+  const photos = (m.data && m.data.photos) || [];
   if (!photos.length) return '<p class="muted">Aucune photo visible pour le moment.</p>';
+  const caption = p => (P.legende === false ? '' : `<figcaption>${esc(p.title || '')}${p.galleryTitle ? ` <span>· ${esc(p.galleryTitle)}</span>` : ''}</figcaption>`);
+  const link = p => `/pages/galerie.html?id=${p.galleryId}`;
+  if (P.affichage === 'mosaique') {
+    return `<div class="hm-mosaic">${photos.map(p => `
+      <a href="${link(p)}" title="${esc(p.title || '')}"><img src="${p.thumbUrl}" alt="${esc(p.title || '')}" loading="lazy"></a>`).join('')}</div>`;
+  }
+  if (P.affichage === 'bande') {
+    return `<div class="hm-strip${P.auto === false ? '' : ' is-auto'}" style="--dur:${photos.length * (P.intervalle || 6)}s"><div class="hm-strip-track">${
+      [...photos, ...(P.auto === false ? [] : photos)].map(p => `
+        <a href="${link(p)}"><figure><img src="${p.previewUrl}" alt="${esc(p.title || '')}" loading="lazy">${caption(p)}</figure></a>`).join('')}</div></div>`;
+  }
   return `
-    <div class="carousel" data-carousel data-interval="${m.params.intervalle || 6}">
+    <div class="carousel car-${P.transition || 'fondu'} fit-${P.ajustement || 'remplir'}" data-carousel data-interval="${P.intervalle || 6}" data-auto="${P.auto === false ? 0 : 1}">
       <div class="car-stage">${photos.map((p, i) => `
         <figure class="car-slide${i === 0 ? ' is-active' : ''}">
           <img src="${p.previewUrl}" alt="${esc(p.title || '')}" loading="lazy">
-          <figcaption>${esc(p.title || '')}${p.galleryTitle ? ` <span>· ${esc(p.galleryTitle)}</span>` : ''}</figcaption>
+          ${caption(p)}
         </figure>`).join('')}
       </div>
-      <p class="inline car-nav">
+      ${P.navigation === false ? '' : `<p class="inline car-nav">
         <button class="secondary" type="button" data-car="prev" aria-label="Photo précédente">‹</button>
         <span class="muted car-count">1 / ${photos.length}</span>
         <button class="secondary" type="button" data-car="next" aria-label="Photo suivante">›</button>
-      </p>
+      </p>`}
     </div>`;
 }
 
-// Défilement automatique et boutons des carrousels de la page
+// Défilement automatique (en pause au survol) et boutons des carrousels de la page
 function setupCarousels() {
   document.querySelectorAll('[data-carousel]').forEach(root => {
     const slides = [...root.querySelectorAll('.car-slide')];
+    const count = root.querySelector('.car-count');
     let current = 0;
+    let paused = false;
     const show = n => {
       current = (n + slides.length) % slides.length;
       slides.forEach((s, k) => s.classList.toggle('is-active', k === current));
-      root.querySelector('.car-count').textContent = `${current + 1} / ${slides.length}`;
+      if (count) count.textContent = `${current + 1} / ${slides.length}`;
     };
-    root.querySelector('[data-car="prev"]').addEventListener('click', () => show(current - 1));
-    root.querySelector('[data-car="next"]').addEventListener('click', () => show(current + 1));
-    if (slides.length > 1) setInterval(() => show(current + 1), Number(root.dataset.interval) * 1000);
+    const prev = root.querySelector('[data-car="prev"]');
+    const next = root.querySelector('[data-car="next"]');
+    if (prev) prev.addEventListener('click', () => show(current - 1));
+    if (next) next.addEventListener('click', () => show(current + 1));
+    root.addEventListener('mouseenter', () => { paused = true; });
+    root.addEventListener('mouseleave', () => { paused = false; });
+    if (slides.length > 1 && root.dataset.auto !== '0') {
+      setInterval(() => { if (!paused) show(current + 1); }, Number(root.dataset.interval) * 1000);
+    }
   });
+}
+
+// Apparition des modules au défilement, et chiffres qui s'incrémentent
+function setupHomeEffects() {
+  const animated = [...document.querySelectorAll('.hm-anim, .hm-stat strong[data-count]')];
+  const reveal = el => {
+    el.classList.add('is-in');
+    if (el.dataset.count === undefined) return;
+    const target = Number(el.dataset.count);
+    const start = performance.now();
+    const step = t => {
+      const k = Math.min(1, (t - start) / 1200);
+      el.textContent = Math.round(target * (1 - Math.pow(1 - k, 3))).toLocaleString('fr-FR');
+      if (k < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  };
+  if (!('IntersectionObserver' in window) || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    animated.forEach(el => el.classList.add('is-in'));
+    return;
+  }
+  const io = new IntersectionObserver(entries => entries.forEach(e => {
+    if (!e.isIntersecting) return;
+    io.unobserve(e.target);
+    reveal(e.target);
+  }), { threshold: 0.15 });
+  animated.forEach(el => io.observe(el));
 }
 
 // ---------- Connexion et inscription ----------
@@ -1124,25 +1445,69 @@ window.addEventListener('beforeunload', e => {
 });
 
 // ---------- Administration ----------
+// Trois menus thématiques ; chaque menu a ses sous-onglets (même présentation que l'accueil).
+// Sous-onglet : [clé, libellé, panneau, partie du panneau (accueil), permissions requises]
+const ADMIN_MENUS = [
+  { key: 'accueil', label: 'Accueil', items: [
+    ['banniere', 'Bannière', 'home', 'banniere', ['settings:manage']],
+    ['page', 'Mise en page', 'home', 'page', ['settings:manage']],
+    ['modules', 'Modules', 'home', 'modules', ['settings:manage']],
+    ['evenements', 'Évènements', 'home', 'evenements', ['settings:manage', 'post:manage']],
+    ['billets', 'Billets', 'posts', null, ['post:manage']],
+  ] },
+  { key: 'galeries', label: 'Galeries', items: [
+    ['galeries', 'Galeries', 'galleries', null, ['gallery:manage']],
+    ['concours', 'Concours', 'contests', null, ['contest:manage']],
+  ] },
+  { key: 'membres', label: 'Membres', items: [
+    ['utilisateurs', 'Utilisateurs', 'users', null, ['user:manage']],
+    ['roles', 'Rôles et droits', 'roles', null, ['role:manage']],
+    ['visibilite', 'Visibilité', 'visibility', null, ['role:manage']],
+  ] },
+];
+let ADMIN_ALLOWED = [];   // menus et sous-onglets accessibles à l'utilisateur
+let ADMIN_CURRENT = null; // { menu, item, panel }
+let HOME_SHOW_SUB = null; // fourni par l'onglet Accueil une fois chargé : change de partie sans recharger
+const TAB_LOADERS = {};
+
+// Construit la barre des menus ; renvoie le menu et le sous-onglet demandés dans l'adresse (#menu/sous-onglet)
 function adminTabs() {
-  const allowed = Object.entries(PERMISSIONS_ADMIN_TABS).filter(([, code]) => can(ME, code)).map(([tab]) => tab);
-  if (!allowed.length) {
+  ADMIN_ALLOWED = ADMIN_MENUS
+    .map(m => ({ ...m, items: m.items.filter(i => i[4].every(code => can(ME, code))) }))
+    .filter(m => m.items.length);
+  if (!ADMIN_ALLOWED.length) {
     $('#main').innerHTML = '<p class="muted">Accès refusé.</p>';
     return null;
   }
   const bar = $('#tabs');
-  bar.innerHTML = allowed.map(t => `<button class="secondary" data-tab="${t}">${TAB_LABELS[t]}</button>`).join('');
-  bar.querySelectorAll('[data-tab]').forEach(btn => btn.addEventListener('click', () => openTab(btn.dataset.tab)));
-  return allowed[0];
+  bar.innerHTML = ADMIN_ALLOWED.map(m => `<button class="secondary" data-menu="${m.key}">${m.label}</button>`).join('');
+  bar.querySelectorAll('[data-menu]').forEach(btn => btn.addEventListener('click', () => openAdmin(btn.dataset.menu)));
+  const [menu, item] = decodeURIComponent(location.hash.slice(1)).split('/');
+  return { menu, item };
 }
 
-const TAB_LABELS = {
-  users: 'Utilisateurs', roles: 'Rôles et droits', galleries: 'Galeries', contests: 'Concours',
-  visibility: 'Visibilité', posts: 'Billets', home: 'Accueil',
-};
-const TAB_LOADERS = {};
+// Menu et sous-onglet actifs : boutons, sous-onglets et adresse de la page
+function setAdminCurrent(menu, item) {
+  ADMIN_CURRENT = { menu: menu.key, item: item[0], panel: item[2] };
+  $('#tabs').querySelectorAll('[data-menu]').forEach(b => b.classList.toggle('secondary', b.dataset.menu !== menu.key));
+  const sub = $('#subtabs');
+  sub.hidden = menu.items.length < 2;
+  sub.innerHTML = menu.items.map(i => `
+    <button type="button" data-item="${i[0]}"${i[0] === item[0] ? ' class="is-on"' : ''}>${i[1]}</button>`).join('');
+  sub.querySelectorAll('[data-item]').forEach(b => b.addEventListener('click', () => openAdmin(menu.key, b.dataset.item)));
+  history.replaceState(null, '', `#${menu.key}/${item[0]}`);
+}
 
-function openTab(tab) {
+function openAdmin(menuKey, itemKey) {
+  const menu = ADMIN_ALLOWED.find(m => m.key === menuKey) || ADMIN_ALLOWED[0];
+  const item = menu.items.find(i => i[0] === itemKey) || menu.items[0];
+  const [, , panelKey, part] = item;
+  // Autre partie du même panneau (accueil) : rien n'est rechargé, les modifications en cours sont conservées
+  if (part && HOME_SHOW_SUB && ADMIN_CURRENT && ADMIN_CURRENT.panel === panelKey) {
+    HOME_SHOW_SUB(part);
+    setAdminCurrent(menu, item);
+    return;
+  }
   // Modifications non enregistrées sur l'onglet courant : demander avant de changer
   if (anyChanges()) {
     askModal({
@@ -1154,15 +1519,17 @@ function openTab(tab) {
     }).then(leave => {
       if (!leave) return;
       clearTrackers();
-      openTab(tab);
+      openAdmin(menu.key, item[0]);
     });
     return;
   }
   clearTrackers();
-  document.querySelectorAll('[data-tab]').forEach(b => b.classList.toggle('secondary', b.dataset.tab !== tab));
-  document.querySelectorAll('[data-panel]').forEach(p => { p.hidden = p.dataset.panel !== tab; });
-  if (TAB_LOADERS[tab]) TAB_LOADERS[tab]().catch(err => {
-    const panel = document.querySelector(`[data-panel="${tab}"]`);
+  if (part) HOME_SUBTAB = part;
+  HOME_SHOW_SUB = null;
+  setAdminCurrent(menu, item);
+  document.querySelectorAll('[data-panel]').forEach(p => { p.hidden = p.dataset.panel !== panelKey; });
+  if (TAB_LOADERS[panelKey]) TAB_LOADERS[panelKey]().catch(err => {
+    const panel = document.querySelector(`[data-panel="${panelKey}"]`);
     panel.innerHTML = `<p class="muted">${esc(err.message)}</p>`;
   });
 }
@@ -2161,113 +2528,462 @@ TAB_LOADERS.posts = async () => {
   }));
 };
 
-// ---------- Accueil : administration de la grille, des modules et des évènements ----------
+// ---------- Accueil : administration de la bannière, de la mise en page, des modules et des évènements ----------
 const toLocalInput = iso => {
   if (!iso) return '';
   const d = new Date(iso);
   return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 };
 const fromLocalInput = v => (v ? new Date(v).toISOString() : null);
+let HOME_SUBTAB = 'banniere';
 
-// Champs de réglages propres à chaque type de module
-function moduleParamFields(type, p, posts, contests) {
-  const titre = `<div class="field"><label>Titre affiché (facultatif)</label><input name="titre" maxlength="80" value="${esc(p.titre || '')}"></div>`;
-  const num = (name, label, val, min, max) => `<div class="field"><label>${label}</label><input type="number" name="${name}" value="${val}" min="${min}" max="${max}"></div>`;
+// Constructeurs de champs
+const fNum = (name, label, val, min, max, hint = '') => `<div class="field"><label>${label}</label><input type="number" name="${name}" value="${val ?? ''}" min="${min}" max="${max}">${hint ? `<small class="muted">${hint}</small>` : ''}</div>`;
+const fSel = (name, label, options, val) => `<div class="field"><label>${label}</label><select name="${name}">${
+  options.map(([v, l]) => `<option value="${esc(v)}"${String(v) === String(val ?? '') ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></div>`;
+const fChk = (name, label, on) => `<label class="check"><input type="checkbox" name="${name}"${on ? ' checked' : ''}> ${label}</label>`;
+const fTxt = (name, label, val, max, ph = '') => `<div class="field"><label>${label}</label><input name="${name}" maxlength="${max}" value="${esc(val || '')}" placeholder="${esc(ph)}"></div>`;
+const fArea = (name, label, val, max, rows = 4, ph = '') => `<div class="field"><label>${label}</label><textarea name="${name}" rows="${rows}" maxlength="${max}" placeholder="${esc(ph)}">${esc(val || '')}</textarea></div>`;
+const when = (cond, html) => `<div data-when="${cond}">${html}</div>`;
+
+// Champ « photo » : numéro de photo, vignette et sélecteur visuel
+const photoField = (name, label, val) => `
+  <div class="field photo-field"><label>${label}</label>
+    <div class="inline">
+      <span class="pf-thumb"${val ? ` style="background-image:url('/api/photos/${val}/thumb')"` : ''}></span>
+      <input type="number" class="pf-input" name="${name}" value="${val || ''}" min="1" placeholder="aucune">
+      <button type="button" class="secondary" data-pick-photo>Choisir…</button>
+      <button type="button" class="secondary" data-clear-photo aria-label="Retirer la photo">×</button>
+    </div>
+  </div>`;
+
+// Fenêtre de choix d'une photo, galerie par galerie. Renvoie l'identifiant choisi ou null.
+function pickPhoto(galleries) {
+  return new Promise(resolve => {
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay';
+    overlay.innerHTML = `
+      <div class="modal-box photo-picker" role="dialog" aria-modal="true" aria-label="Choisir une photo">
+        <h2>Choisir une photo</h2>
+        <div class="field"><label>Galerie</label><select data-pp-gal>${galleries.map(g => `
+          <option value="${g.id}">${esc(g.title)} · ${g.photoIds.length} photo(s)${g.visibility === 'public' ? '' : ` · visibilité ${esc(g.visibility)}`}</option>`).join('')}</select></div>
+        <div class="pp-grid" data-pp-grid></div>
+        <p class="muted">Seuls les visiteurs qui ont accès à la galerie verront la photo.</p>
+        <p class="inline"><button type="button" class="secondary" data-pp-cancel>Annuler</button></p>
+      </div>`;
+    const sel = overlay.querySelector('[data-pp-gal]');
+    const grid = overlay.querySelector('[data-pp-grid]');
+    const fill = () => {
+      const g = galleries.find(x => String(x.id) === sel.value);
+      grid.innerHTML = g && g.photoIds.length
+        ? g.photoIds.map(id => `<button type="button" class="pp-item" data-pp="${id}" style="background-image:url('/api/photos/${id}/thumb')" aria-label="Photo ${id}"></button>`).join('')
+        : '<p class="muted">Aucune photo dans cette galerie.</p>';
+    };
+    const onKey = e => { if (e.key === 'Escape') close(null); };
+    const close = v => { document.removeEventListener('keydown', onKey); overlay.remove(); resolve(v); };
+    sel.addEventListener('change', fill);
+    grid.addEventListener('click', e => { const b = e.target.closest('[data-pp]'); if (b) close(Number(b.dataset.pp)); });
+    overlay.querySelector('[data-pp-cancel]').addEventListener('click', () => close(null));
+    overlay.addEventListener('click', e => { if (e.target === overlay) close(null); });
+    document.addEventListener('keydown', onKey);
+    fill();
+    document.body.appendChild(overlay);
+  });
+}
+
+// Affiche ou masque les champs qui dépendent d'un autre (data-when="nom:valeur1,valeur2")
+function applyConditions(root) {
+  root.querySelectorAll('[data-when]').forEach(el => {
+    const [name, values] = el.dataset.when.split(':');
+    const scope = el.parentElement.closest('[data-module], form') || root;
+    const ctl = scope.querySelector(`[name="${name}"]`);
+    if (!ctl) return;
+    const value = ctl.type === 'checkbox' ? String(ctl.checked) : ctl.value;
+    el.hidden = !values.split(',').includes(value);
+  });
+}
+
+// Options partagées
+const OPT_STYLES = [['carte', 'Carte (suit le thème)'], ['transparent', 'Sans fond'], ['contour', 'Contour seul'],
+  ['accent', 'Couleur pleine'], ['sombre', 'Toujours sombre'], ['verre', 'Verre dépoli']];
+const OPT_COULEURS = [['rouge', 'Rouge'], ['taupe', 'Taupe'], ['gris', 'Gris'], ['vert', 'Vert'], ['or', 'Or']];
+const OPT_ALIGNS = [['gauche', 'À gauche'], ['centre', 'Centré'], ['droite', 'À droite']];
+const OPT_PADDINGS = [['aucune', 'Aucune'], ['compacte', 'Compactes'], ['normale', 'Normales'], ['large', 'Larges']];
+const OPT_TITRES = [['petit', 'Petit'], ['normal', 'Normal'], ['grand', 'Grand']];
+const OPT_ANIMS = [['aucune', 'Aucune'], ['fondu', 'Fondu'], ['montee', 'Montée'], ['zoom', 'Zoom']];
+const OPT_FIT = [['remplir', 'Remplir le cadre (recadrée)'], ['entier', 'Photo entière']];
+const CHIFFRES_LABELS = { membres: 'Membres', galeries: 'Galeries', photos: 'Photos', concours: 'Concours', evenements: 'Évènements à venir' };
+// Hauteur proposée à l'ajout, selon le type de module (en cases)
+const MODULE_DEFAULT_H = {
+  titre: 1, bouton: 3, chiffres: 2, liens: 3, photo: 5, carrousel: 5, galeries: 5,
+  separateur: 1, compte: 3, faq: 4, contact: 4, carte: 5, video: 5, presentation: 5,
+  photographes: 4, coups_de_coeur: 5, activite: 5,
+};
+
+// Réglages « Contenu » propres à chaque type de module
+function moduleContentFields(type, p, { posts, contests, galleries }) {
+  const galOptions = [['', 'Toutes les galeries visibles'], ...galleries.map(g => [g.id, g.title])];
+  const titre = fTxt('titre', type === 'titre' ? 'Titre de la section' : 'Titre affiché (facultatif)', p.titre, 80)
+    + fTxt('chapo', 'Texte d’introduction (facultatif)', p.chapo, 300);
   switch (type) {
-    case 'liens': {
-      const lines = (p.items || []).map(i => `${i.titre} | ${i.url} | ${i.description || ''}`).join('\n');
-      return titre + `<div class="field"><label>Liens : une ligne par lien, au format « Titre | https://adresse | description »</label>
-        <textarea name="liens" rows="5" placeholder="Fédération photo | https://example.org | Adhésion et assurance">${esc(lines)}</textarea></div>`;
-    }
-    case 'resultats': {
-      const closed = contests.filter(c => c.status === 'clos');
-      return titre + num('nombre', 'Nombre de photos classées', p.nombre || 3, 1, 10)
-        + `        <div class="field"><label>Concours</label><select name="concoursId">
-            <option value="">Le dernier concours clôturé</option>
-            ${closed.map(c => `<option value="${c.id}"${c.id === p.concoursId ? ' selected' : ''}>${esc(c.title)}</option>`).join('')}
-          </select></div>`;
-    }
     case 'calendrier':
-      return titre + num('nombre', 'Évènements à venir affichés', p.nombre || 5, 1, 10);
+      return titre + `<div class="checks">${fNum('nombre', 'Évènements à venir affichés', p.nombre || 5, 1, 10)}</div>`
+        + fChk('grille', 'Afficher la grille du mois', p.grille !== false);
     case 'carrousel':
-      return titre + num('nombre', 'Nombre de photos', p.nombre || 8, 1, 20)
-        + num('intervalle', 'Secondes entre deux photos', p.intervalle || 6, 3, 60);
+      return titre + `<div class="checks">
+          ${fSel('affichage', 'Affichage', [['diaporama', 'Diaporama'], ['mosaique', 'Mosaïque de vignettes'], ['bande', 'Bande défilante']], p.affichage)}
+          ${fSel('galerieId', 'Photos de', galOptions, p.galerieId)}
+          ${fSel('ordre', 'Ordre', [['recentes', 'Les plus récentes'], ['anciennes', 'Les plus anciennes'], ['aleatoire', 'Au hasard']], p.ordre)}
+          ${fNum('nombre', 'Nombre de photos', p.nombre || 8, 1, 30)}
+        </div>
+        ${when('affichage:diaporama,bande', `<div class="checks">
+          ${fNum('intervalle', 'Secondes par photo', p.intervalle || 6, 3, 60)}
+          ${when('affichage:diaporama', fSel('transition', 'Transition', [['fondu', 'Fondu'], ['glisse', 'Glissé'], ['zoom', 'Zoom lent']], p.transition))}
+          ${when('affichage:diaporama', fSel('ajustement', 'Cadrage', OPT_FIT, p.ajustement))}
+        </div>
+        ${fChk('auto', 'Défilement automatique', p.auto !== false)}
+        ${fChk('legende', 'Afficher les légendes', p.legende !== false)}
+        ${when('affichage:diaporama', fChk('navigation', 'Afficher les boutons ‹ ›', p.navigation !== false))}`)}`;
     case 'billets':
-      return titre + num('nombre', 'Nombre de billets affichés', p.nombre || 3, 1, 10);
+      return titre + `<div class="checks">
+          ${fNum('nombre', 'Nombre de billets', p.nombre || 3, 1, 10)}
+          ${fNum('colonnes', 'Colonnes', p.colonnes || 1, 1, 3)}
+          ${fNum('extrait', 'Longueur de l’extrait', p.extrait || 0, 0, 2000, '0 = texte entier')}
+        </div>${fChk('auteur', 'Afficher l’auteur et la date', p.auteur !== false)}`;
     case 'billet': {
       const options = [...posts];
       if (p.postId && !options.some(b => b.id === p.postId)) options.push({ id: p.postId, title: `Billet n° ${p.postId}`, published: true });
-      return titre + `<div class="field"><label>Billet affiché</label><select name="postId">
-        <option value="">Le dernier billet publié</option>
-        ${options.map(b => `<option value="${b.id}"${b.id === p.postId ? ' selected' : ''}>${esc(b.title)}${b.published ? '' : ' (brouillon)'}</option>`).join('')}
-        </select></div>`;
+      return titre + `<div class="checks">
+          ${fSel('postId', 'Billet affiché', [['', 'Le dernier billet publié'], ...options.map(b => [b.id, b.title + (b.published ? '' : ' (brouillon)')])], p.postId)}
+          ${fNum('extrait', 'Longueur de l’extrait', p.extrait || 0, 0, 2000, '0 = texte entier')}
+        </div>${fChk('auteur', 'Afficher l’auteur et la date', p.auteur !== false)}`;
     }
     case 'texte':
-      return titre + `<div class="field"><label>Texte</label><textarea name="contenu" rows="4" maxlength="5000">${esc(p.contenu || '')}</textarea></div>`;
+      return titre + fArea('contenu', 'Texte', p.contenu, 5000, 5)
+        + fSel('taille', 'Taille du texte', [['petit', 'Petit'], ['normal', 'Normal'], ['grand', 'Grand'], ['citation', 'Citation']], p.taille);
+    case 'liens': {
+      const lines = (p.items || []).map(i => `${i.titre} | ${i.url} | ${i.description || ''}`).join('\n');
+      return titre + fArea('liens', 'Liens : une ligne par lien, au format « Titre | https://adresse | description »', lines, 20000, 5, 'Fédération photo | https://example.org | Adhésion et assurance')
+        + fSel('affichage', 'Affichage', [['liste', 'Liste'], ['boutons', 'Boutons'], ['cartes', 'Cartes']], p.affichage);
+    }
+    case 'resultats': {
+      const closed = contests.filter(c => c.status === 'clos');
+      return titre + `<div class="checks">
+          ${fSel('concoursId', 'Concours', [['', 'Le dernier concours clôturé'], ...closed.map(c => [c.id, c.title])], p.concoursId)}
+          ${fNum('nombre', 'Photos classées', p.nombre || 3, 1, 10)}
+        </div>${fChk('vignettes', 'Afficher les vignettes', !!p.vignettes)}${fChk('podium', 'Mettre en avant le podium', !!p.podium)}`;
+    }
+    case 'photo':
+      return titre + `<div class="checks">
+          ${fSel('choix', 'Photo affichée', [['recente', 'La plus récente'], ['aleatoire', 'Au hasard (change à chaque visite)'], ['premiere', 'La première'], ['photo', 'Une photo précise']], p.choix)}
+          ${when('choix:recente,aleatoire,premiere', fSel('galerieId', 'Dans', galOptions, p.galerieId))}
+          ${fSel('ajustement', 'Cadrage', OPT_FIT, p.ajustement)}
+        </div>
+        ${when('choix:photo', photoField('photoId', 'Photo', p.photoId))}
+        ${fChk('legende', 'Afficher la légende', p.legende !== false)}${fChk('lien', 'Ouvrir la galerie au clic', p.lien !== false)}`;
+    case 'galeries':
+      return titre + `<div class="checks">
+          ${fSel('affichage', 'Affichage', [['mosaique', 'Cartes en mosaïque'], ['couverture', 'Cartes avec une photo'], ['liste', 'Liste simple']], p.affichage)}
+          ${fSel('ordre', 'Ordre', [['club', 'Ordre du club'], ['recentes', 'Les plus récentes']], p.ordre)}
+          ${fNum('nombre', 'Nombre de galeries', p.nombre || 4, 1, 12)}
+          ${when('affichage:mosaique,couverture', fNum('colonnes', 'Colonnes', p.colonnes || 2, 1, 6))}
+        </div>`;
+    case 'chiffres': {
+      const on = p.elements || ['membres', 'galeries', 'photos', 'concours'];
+      return titre + `<div class="field"><label>Chiffres affichés</label><div class="inline">${
+        Object.entries(CHIFFRES_LABELS).map(([k, l]) => fChk(`el-${k}`, l, on.includes(k))).join('')}</div></div>`;
+    }
+    case 'concours':
+      return titre + `<div class="checks">${fNum('nombre', 'Nombre de concours', p.nombre || 3, 1, 6)}</div>`
+        + fChk('pause', 'Inclure les concours en pause', p.pause !== false)
+        + fChk('dates', 'Afficher la date de clôture', p.dates !== false);
+    case 'bouton':
+      return titre + fArea('texte', 'Texte d’accroche (facultatif)', p.texte, 500, 2) + `<div class="checks">
+          ${fTxt('libelle', 'Texte du bouton', p.libelle || 'Découvrir', 40)}
+          ${fTxt('url', 'Lien (https://… ou /pages/…)', p.url || '/pages/galeries.html', 300)}
+          ${fSel('taille', 'Taille', [['normal', 'Normal'], ['grand', 'Grand']], p.taille)}
+        </div>${fChk('nouvelOnglet', 'Ouvrir dans un nouvel onglet', !!p.nouvelOnglet)}`;
+    case 'titre':
+      return titre + fChk('trait', 'Barre oblique de la charte devant le titre', p.trait !== false);
+    case 'presentation':
+      return titre + photoField('photoId', 'Photo', p.photoId)
+        + fArea('texte', 'Texte', p.texte, 3000, 5) + `<div class="checks">
+          ${fSel('image', 'Place de la photo', [['gauche', 'À gauche'], ['droite', 'À droite'], ['haut', 'Au-dessus']], p.image)}
+          ${fSel('proportion', 'Largeur de la photo', [['tiers', 'Un tiers'], ['moitie', 'La moitié'], ['deux-tiers', 'Deux tiers']], p.proportion)}
+          ${fTxt('libelle', 'Bouton : texte (facultatif)', p.libelle, 40, 'En savoir plus')}
+          ${fTxt('url', 'Bouton : lien', p.url, 300, '/pages/galeries.html')}
+        </div>`;
+    case 'video':
+      return titre + fTxt('url', 'Adresse de la vidéo (YouTube, Vimeo ou Dailymotion)', p.url, 300, 'https://www.youtube.com/watch?v=…')
+        + `<div class="checks">${fSel('format', 'Format', [['16:9', 'Paysage 16:9'], ['4:3', 'Classique 4:3'], ['1:1', 'Carré'], ['9:16', 'Portrait 9:16']], p.format)}</div>`
+        + fTxt('legende', 'Légende (facultatif)', p.legende, 200);
+    case 'carte':
+      return titre + `<div class="checks">
+          <div class="field"><label>Coordonnées (latitude, longitude)</label>
+            <input name="coords" value="${p.lat !== null && p.lat !== undefined ? `${p.lat}, ${p.lon}` : ''}" placeholder="43.6463, 0.5857">
+            <small class="muted">Sur openstreetmap.org ou Google Maps : clic droit sur le lieu, puis copier les coordonnées.</small></div>
+          ${fNum('zoom', 'Zoom (3 = pays, 19 = rue)', p.zoom || 15, 3, 19)}
+        </div>` + fArea('adresse', 'Adresse affichée', p.adresse, 300, 2)
+        + fChk('itineraire', 'Lien « Itinéraire »', p.itineraire !== false);
+    case 'contact': {
+      const R = p.reseaux || {};
+      return titre + fArea('adresse', 'Adresse', p.adresse, 300, 2) + `<div class="checks">
+          ${fTxt('email', 'E-mail', p.email, 120)}
+          ${fTxt('telephone', 'Téléphone', p.telephone, 40)}
+        </div>` + fArea('reunions', 'Réunions et horaires', p.reunions, 500, 2, 'Tous les jeudis à 20 h 30, salle…')
+        + `<div class="checks">${Object.entries(RESEAUX_LABELS).map(([k, l]) => fTxt(`res-${k}`, l, R[k], 300, 'https://…')).join('')}</div>`;
+    }
+    case 'compte':
+      return titre + `<div class="checks">
+          ${fSel('source', 'Compte à rebours jusqu’à', [['evenement', 'Le prochain évènement du calendrier'], ['date', 'Une date précise']], p.source)}
+          ${when('source:date', `<div class="field"><label>Date et heure</label><input type="datetime-local" name="date" value="${toLocalInput(p.date)}"></div>`)}
+          ${fTxt('libelle', 'Libellé (vide = titre de l’évènement)', p.libelle, 80)}
+          ${fTxt('fin', 'Message une fois la date passée', p.fin, 120, 'C’est maintenant !')}
+        </div>` + fChk('secondes', 'Afficher les secondes', p.secondes !== false);
+    case 'faq': {
+      const lines = (p.items || []).map(i => `${i.question} | ${i.reponse.replace(/\n/g, ' ')}`).join('\n');
+      return titre + fArea('faq', 'Une ligne par question, au format « Question ? | Réponse »', lines, 70000, 6, 'Comment adhérer ? | Venez nous rencontrer un jeudi soir.')
+        + fChk('premiereOuverte', 'Première réponse dépliée', !!p.premiereOuverte);
+    }
+    case 'separateur':
+      return titre + fSel('forme', 'Forme', [['slash', 'Barre oblique de la charte'], ['trait', 'Trait fin'], ['points', 'Trois points'], ['vide', 'Espace vide']], p.forme);
+    case 'photographes':
+      return titre + `<div class="checks">
+          ${fNum('nombre', 'Nombre de photographes', p.nombre || 8, 1, 24)}
+          ${fSel('ordre', 'Ordre', [['photos', 'Les plus de photos'], ['recents', 'Dernière photo ajoutée'], ['alpha', 'Alphabétique']], p.ordre)}
+        </div>` + fChk('vignette', 'Afficher leur dernière photo en vignette', p.vignette !== false);
+    case 'coups_de_coeur':
+      return `<p class="muted">Photos marquées « coup de cœur » par leur auteur.</p>`
+        + moduleContentFields('carrousel', { ...p, affichage: p.affichage || 'mosaique', ordre: p.ordre || 'aleatoire' }, { posts, contests, galleries });
+    case 'activite':
+      return titre + `<div class="checks">${fNum('nombre', 'Nombre de lignes', p.nombre || 6, 1, 15)}</div>`
+        + fChk('vignettes', 'Afficher les vignettes', p.vignettes !== false);
     default:
       return titre;
   }
 }
 
+// Réglages « Apparence », communs à tous les modules
+function moduleLookFields(p) {
+  return `<div class="checks">
+      ${fSel('style', 'Style', OPT_STYLES, p.style || 'carte')}
+      ${fSel('couleur', 'Couleur d’accent', OPT_COULEURS, p.couleur || 'rouge')}
+      ${fSel('align', 'Alignement du texte', OPT_ALIGNS, p.align || 'gauche')}
+      ${fSel('padding', 'Marges intérieures', OPT_PADDINGS, p.padding || 'normale')}
+      ${fSel('titreTaille', 'Taille du titre', OPT_TITRES, p.titreTaille || 'normal')}
+      ${fSel('animation', 'Apparition au défilement', OPT_ANIMS, p.animation || 'aucune')}
+    </div>
+    ${photoField('fondPhotoId', 'Photo de fond (facultatif, assombrie pour la lisibilité)', p.fondPhotoId)}
+    ${fChk('masquerMobile', 'Masquer sur téléphone', !!p.masquerMobile)}`;
+}
+
 // Réglages lus dans la carte d'un module, dans la forme attendue par le serveur
 function readModuleParams(type, card) {
-  const v = name => { const el = card.querySelector(`[name="${name}"]`); return el ? el.value : undefined; };
-  const params = { titre: v('titre') };
-  if (['calendrier', 'carrousel', 'billets', 'resultats'].includes(type)) params.nombre = Number(v('nombre'));
-  if (type === 'carrousel') params.intervalle = Number(v('intervalle'));
-  if (type === 'billet') params.postId = v('postId') ? Number(v('postId')) : null;
-  if (type === 'texte') params.contenu = v('contenu');
-  if (type === 'resultats') {
-    params.classement = 'jury';
-    params.concoursId = v('concoursId') ? Number(v('concoursId')) : null;
-  }
-  if (type === 'liens') {
-    // Une ligne par lien : « Titre | adresse | description » ; les lignes vides sont ignorées
-    params.items = (v('liens') || '').split('\n').map(l => l.trim()).filter(Boolean).map(l => {
-      const [titre = '', url = '', ...rest] = l.split('|').map(s => s.trim());
-      return { titre, url, description: rest.join(' | ') };
-    });
+  const el = name => card.querySelector(`[name="${name}"]`);
+  const v = name => (el(name) ? el(name).value : undefined);
+  const b = name => (el(name) ? el(name).checked : undefined);
+  const n = name => (v(name) === undefined || v(name) === '' ? undefined : Number(v(name)));
+  const id = name => (v(name) ? Number(v(name)) : null);
+  const params = {
+    titre: v('titre'), chapo: v('chapo'),
+    style: v('style'), couleur: v('couleur'), align: v('align'), padding: v('padding'),
+    titreTaille: v('titreTaille'), animation: v('animation'),
+    masquerMobile: b('masquerMobile'), fondPhotoId: id('fondPhotoId'),
+  };
+  switch (type) {
+    case 'calendrier': Object.assign(params, { nombre: n('nombre'), grille: b('grille') }); break;
+    case 'carrousel':
+    case 'coups_de_coeur':
+      Object.assign(params, {
+        affichage: v('affichage'), galerieId: id('galerieId'), ordre: v('ordre'), nombre: n('nombre'),
+        intervalle: n('intervalle'), transition: v('transition'), ajustement: v('ajustement'),
+        auto: b('auto'), legende: b('legende'), navigation: b('navigation'),
+      });
+      break;
+    case 'billets': Object.assign(params, { nombre: n('nombre'), colonnes: n('colonnes'), extrait: n('extrait'), auteur: b('auteur') }); break;
+    case 'billet': Object.assign(params, { postId: id('postId'), extrait: n('extrait'), auteur: b('auteur') }); break;
+    case 'texte': Object.assign(params, { contenu: v('contenu'), taille: v('taille') }); break;
+    case 'liens':
+      // Une ligne par lien : « Titre | adresse | description » ; les lignes vides sont ignorées
+      params.items = (v('liens') || '').split('\n').map(l => l.trim()).filter(Boolean).map(l => {
+        const [titre = '', url = '', ...rest] = l.split('|').map(s => s.trim());
+        return { titre, url, description: rest.join(' | ') };
+      });
+      params.affichage = v('affichage');
+      break;
+    case 'resultats':
+      Object.assign(params, { classement: 'jury', concoursId: id('concoursId'), nombre: n('nombre'), vignettes: b('vignettes'), podium: b('podium') });
+      break;
+    case 'photo':
+      Object.assign(params, { choix: v('choix'), galerieId: id('galerieId'), photoId: id('photoId'), ajustement: v('ajustement'), legende: b('legende'), lien: b('lien') });
+      break;
+    case 'galeries': Object.assign(params, { affichage: v('affichage'), ordre: v('ordre'), nombre: n('nombre'), colonnes: n('colonnes') }); break;
+    case 'chiffres': params.elements = Object.keys(CHIFFRES_LABELS).filter(k => b(`el-${k}`)); break;
+    case 'concours': Object.assign(params, { nombre: n('nombre'), pause: b('pause'), dates: b('dates') }); break;
+    case 'bouton': Object.assign(params, { texte: v('texte'), libelle: v('libelle'), url: v('url'), taille: v('taille'), nouvelOnglet: b('nouvelOnglet') }); break;
+    case 'titre': params.trait = b('trait'); break;
+    case 'presentation':
+      Object.assign(params, { photoId: id('photoId'), texte: v('texte'), image: v('image'), proportion: v('proportion'), libelle: v('libelle'), url: v('url') });
+      break;
+    case 'video': Object.assign(params, { url: v('url'), format: v('format'), legende: v('legende') }); break;
+    case 'carte': {
+      // « 43.64, 0.58 » : virgule ou point-virgule entre les deux nombres ; champ vide = pas de carte
+      const parts = (v('coords') || '').trim().split(/\s*[,;]\s*|\s+/).filter(Boolean).map(Number);
+      Object.assign(params, {
+        lat: parts.length === 2 ? parts[0] : null, lon: parts.length === 2 ? parts[1] : null,
+        zoom: n('zoom'), adresse: v('adresse'), itineraire: b('itineraire'),
+      });
+      if (parts.length && (parts.length !== 2 || parts.some(Number.isNaN))) params.lat = 'invalide';
+      break;
+    }
+    case 'contact':
+      Object.assign(params, {
+        adresse: v('adresse'), email: v('email'), telephone: v('telephone'), reunions: v('reunions'),
+        reseaux: Object.fromEntries(Object.keys(RESEAUX_LABELS).map(k => [k, v(`res-${k}`)]).filter(([, u]) => u)),
+      });
+      break;
+    case 'compte':
+      Object.assign(params, { source: v('source'), date: fromLocalInput(v('date')), libelle: v('libelle'), fin: v('fin'), secondes: b('secondes') });
+      break;
+    case 'faq':
+      params.items = (v('faq') || '').split('\n').map(l => l.trim()).filter(Boolean).map(l => {
+        const [question = '', ...rest] = l.split('|').map(s => s.trim());
+        return { question, reponse: rest.join(' | ') };
+      });
+      params.premiereOuverte = b('premiereOuverte');
+      break;
+    case 'separateur': params.forme = v('forme'); break;
+    case 'photographes': Object.assign(params, { nombre: n('nombre'), ordre: v('ordre'), vignette: b('vignette') }); break;
+    case 'activite': Object.assign(params, { nombre: n('nombre'), vignettes: b('vignettes') }); break;
   }
   return params;
 }
 
-// Aperçu de la grille : les modules activés, à leur place
-function gridPreviewHTML(modules, grid) {
-  const on = modules.filter(m => m.enabled);
-  if (!on.length) return '<p class="muted">Aucun module activé.</p>';
-  const rowH = Math.max(24, Math.round(grid.rowHeight / 2));
-  return `<div class="home-grid" style="--cols:${grid.columns};--row-h:${rowH}px">${on.map(m => `
-    <div class="hm hm-preview" style="${placeStyle(m)}">
-      <strong>${esc(MODULE_LABELS[m.type])}</strong>
-      <span class="muted">${esc((m.params && m.params.titre) || '')}</span>
+// Éditeur de disposition : chaque module est une boîte qu'on déplace (glisser) ou redimensionne (poignée)
+function layoutEditorHTML(modules, grid) {
+  const rows = Math.min(60, modules.reduce((max, m) => Math.max(max, m.y + m.h), 0) + 4);
+  return `<div class="hg-editor" style="--cols:${grid.columns};--row-h:${Math.max(22, Math.round(grid.rowHeight / 2.5))}px;--rows:${rows}">${modules.map(m => `
+    <div class="hg-item" data-item="${m.id}" style="${placeStyle(m)}" title="Glisser pour déplacer, poignée pour redimensionner, clic pour régler">
+      <strong>${esc(MODULE_LABELS[m.type] || m.type)}</strong>
+      <span>${esc((m.params && m.params.titre) || '')}</span>
+      <small class="hg-size">${m.w} × ${m.h}</small>
+      <i class="hg-handle" data-resize aria-hidden="true"></i>
     </div>`).join('')}</div>`;
+}
+
+function setupLayoutEditor(editor, zone, columns, openCard) {
+  const GAP = 6;
+  const clampN = (v, min, max) => Math.max(min, Math.min(max, v));
+  const card = id => zone.querySelector(`[data-module="${id}"]`);
+  const posOf = id => {
+    const c = card(id);
+    return Object.fromEntries(['x', 'y', 'w', 'h'].map(k => [k, Number(c.querySelector(`[name="${k}"]`).value) || 0]));
+  };
+  const enabledOf = id => card(id).querySelector('[name="enabled"]').checked;
+  // Report des champs des cartes vers l'éditeur, et repérage des chevauchements
+  const sync = () => {
+    const items = [...editor.querySelectorAll('[data-item]')].map(el => ({ el, ...posOf(el.dataset.item), on: enabledOf(el.dataset.item) }));
+    let maxY = 0;
+    items.forEach(a => {
+      ['x', 'y', 'w', 'h'].forEach(k => a.el.style.setProperty(`--${k}`, a[k]));
+      a.el.classList.toggle('is-off', !a.on);
+      a.el.querySelector('.hg-size').textContent = `${a.w} × ${a.h}`;
+      maxY = Math.max(maxY, a.y + a.h);
+      const overlap = items.some(b => b !== a && b.on && a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h);
+      a.el.classList.toggle('is-bad', a.x + a.w > columns || (a.on && overlap));
+      const sum = card(a.el.dataset.item).querySelector('.hm-admin-pos');
+      if (sum) sum.textContent = `colonne ${a.x + 1}, ligne ${a.y + 1} · ${a.w} × ${a.h}`;
+    });
+    editor.style.setProperty('--rows', String(Math.min(60, maxY + 4)));
+  };
+  const setPos = (id, p) => {
+    const c = card(id);
+    Object.entries(p).forEach(([k, v]) => { c.querySelector(`[name="${k}"]`).value = v; });
+    c.dispatchEvent(new Event('input', { bubbles: true }));
+    sync();
+  };
+  editor.addEventListener('pointerdown', e => {
+    const el = e.target.closest('[data-item]');
+    if (!el || e.button > 0) return;
+    e.preventDefault();
+    const id = el.dataset.item;
+    const start = posOf(id);
+    const resize = !!e.target.closest('[data-resize]');
+    const rect = editor.getBoundingClientRect();
+    const cellW = (rect.width - GAP * (columns - 1)) / columns + GAP;
+    const cellH = parseFloat(getComputedStyle(editor).getPropertyValue('--row-h')) + GAP;
+    const x0 = e.clientX;
+    const y0 = e.clientY;
+    let moved = false;
+    el.setPointerCapture(e.pointerId);
+    el.classList.add('is-drag');
+    const move = ev => {
+      const dx = Math.round((ev.clientX - x0) / cellW);
+      const dy = Math.round((ev.clientY - y0) / cellH);
+      if (!dx && !dy && !moved) return;
+      moved = true;
+      setPos(id, resize
+        ? { w: clampN(start.w + dx, 1, columns - start.x), h: clampN(start.h + dy, 1, 60 - start.y) }
+        : { x: clampN(start.x + dx, 0, columns - start.w), y: clampN(start.y + dy, 0, 60 - start.h) });
+    };
+    const up = () => {
+      el.removeEventListener('pointermove', move);
+      el.removeEventListener('pointerup', up);
+      el.removeEventListener('pointercancel', up);
+      el.classList.remove('is-drag');
+      if (!moved) openCard(id);
+    };
+    el.addEventListener('pointermove', move);
+    el.addEventListener('pointerup', up);
+    el.addEventListener('pointercancel', up);
+  });
+  const onField = e => { if (e.target.matches('[name="x"], [name="y"], [name="w"], [name="h"], [name="enabled"]')) sync(); };
+  zone.addEventListener('input', onField);
+  zone.addEventListener('change', onField);
+  sync();
+  return sync;
 }
 
 TAB_LOADERS.home = async () => {
   const panel = document.querySelector('[data-panel="home"]');
-  const [{ hero, grid, modules, types }, { posts }, eventsData, { contests }] = await Promise.all([
+  const [{ hero, grid, modules, types, galleries }, { posts }, eventsData, { contests }] = await Promise.all([
     api('/home/manage'),
     can(ME, 'post:manage') ? api('/posts/manage') : Promise.resolve({ posts: [] }),
     can(ME, 'post:manage') ? api('/home/events') : Promise.resolve({ events: [] }),
     api('/contests').catch(() => ({ contests: [] })),
   ]);
+  const ctx = { posts, contests, galleries };
+  const galOptions = galleries.map(g => [g.id, g.title]);
 
-  const moduleCard = m => `
-    <section class="card" data-module="${m.id}">
-      <h3>${esc(MODULE_LABELS[m.type])} <span class="badge">${m.enabled ? 'affiché' : 'masqué'}</span></h3>
-      <label class="check"><input type="checkbox" name="enabled"${m.enabled ? ' checked' : ''}> Afficher sur la page d’accueil</label>
-      <div class="checks">
-        <div class="field"><label>Colonne de départ (0 = à gauche)</label><input type="number" name="x" value="${m.x}" min="0" max="${grid.columns - 1}"></div>
-        <div class="field"><label>Ligne de départ (0 = en haut)</label><input type="number" name="y" value="${m.y}" min="0" max="59"></div>
-        <div class="field"><label>Largeur (cases)</label><input type="number" name="w" value="${m.w}" min="1" max="${grid.columns}"></div>
-        <div class="field"><label>Hauteur (cases)</label><input type="number" name="h" value="${m.h}" min="1" max="60"></div>
+  const moduleCard = m => {
+    const p = m.params || {};
+    return `
+    <details class="card hm-admin" data-module="${m.id}">
+      <summary>
+        <span class="hm-admin-type">${esc(MODULE_LABELS[m.type] || m.type)}</span>
+        <span class="muted">${esc(p.titre || '')}</span>
+        <span class="badge">${m.enabled ? 'affiché' : 'masqué'}</span>
+        <small class="muted hm-admin-pos"></small>
+      </summary>
+      <div class="hm-admin-body">
+        <fieldset><legend>Contenu</legend>${moduleContentFields(m.type, p, ctx)}</fieldset>
+        <fieldset><legend>Apparence</legend>${moduleLookFields(p)}</fieldset>
+        <fieldset><legend>Place dans la grille</legend>
+          ${fChk('enabled', 'Afficher sur la page d’accueil', m.enabled)}
+          <div class="checks">
+            ${fNum('x', 'Colonne de départ (0 = à gauche)', m.x, 0, grid.columns - 1)}
+            ${fNum('y', 'Ligne de départ (0 = en haut)', m.y, 0, 59)}
+            ${fNum('w', 'Largeur (cases)', m.w, 1, grid.columns)}
+            ${fNum('h', 'Hauteur (cases)', m.h, 1, 60)}
+          </div>
+        </fieldset>
+        <p class="inline">
+          <button type="button" class="secondary" data-dup-module="${m.id}">Dupliquer</button>
+          <button type="button" class="secondary danger-text" data-del-module="${m.id}">Supprimer le module</button>
+        </p>
       </div>
-      ${moduleParamFields(m.type, m.params || {}, posts, contests)}
-      <p class="inline">
-        <button data-save-module="${m.id}">Enregistrer</button>
-        <button class="secondary" data-del-module="${m.id}">Supprimer</button>
-      </p>
-    </section>`;
+    </details>`;
+  };
 
   const eventCard = e => `
     <section class="card" data-event="${e.id}">
@@ -2283,156 +2999,336 @@ TAB_LOADERS.home = async () => {
       </p>
     </section>`;
 
+  const heroButton = (i, b = {}) => `<div class="checks">
+      ${fTxt(`b${i}Libelle`, `Bouton ${i} : texte`, b.libelle, 40, i === 1 ? 'Voir les galeries' : 'Nous rejoindre')}
+      ${fTxt(`b${i}Url`, `Bouton ${i} : lien`, b.url, 300, i === 1 ? '/pages/galeries.html' : 'https://…')}
+      ${fSel(`b${i}Style`, `Bouton ${i} : style`, [['plein', 'Plein'], ['contour', 'Contour']], b.style)}
+    </div>`;
+
   const nextY = modules.reduce((max, m) => Math.max(max, m.y + m.h), 0);
-  panel.innerHTML = `
+  const subtabs = [['banniere', 'Bannière'], ['page', 'Mise en page'], ['modules', `Modules (${modules.length})`]];
+  if (can(ME, 'post:manage')) subtabs.push(['evenements', 'Évènements']);
+  if (!subtabs.some(([k]) => k === HOME_SUBTAB)) HOME_SUBTAB = 'banniere';
+
+  panel.innerHTML = `<div class="home-admin">
+    <div class="page-head">
+      <a class="btn secondary" href="/index.html" target="_blank" rel="noopener">Voir la page d’accueil ↗</a>
+    </div>
     <p id="home-msg" class="muted" role="status"></p>
 
-    <section class="card">
-      <h2>Bannière</h2>
-      <form id="hero-form">
-        <div class="field"><label>Titre (vide = nom du club)</label><input name="titre" maxlength="80" value="${esc(hero.titre)}"></div>
-        <div class="field"><label>Sous-titre</label><input name="sousTitre" maxlength="200" value="${esc(hero.sousTitre)}"></div>
-        <label class="check"><input type="checkbox" name="logo"${hero.logo ? ' checked' : ''}> Afficher le logo dans la bannière</label>
+    <div data-subpanel="banniere">
+      <section class="hero hero-preview" id="hero-preview"></section>
+      <form id="hero-form" class="card">
+        <fieldset><legend>Textes</legend>
+          ${fChk('afficher', 'Afficher la bannière', hero.afficher !== false)}
+          ${fTxt('titre', 'Titre (vide = nom du club)', hero.titre, 80)}
+          ${fTxt('sousTitre', 'Sous-titre', hero.sousTitre, 300)}
+          ${fChk('logo', 'Afficher le logo', hero.logo)}
+        </fieldset>
+        <fieldset><legend>Boutons (facultatifs)</legend>
+          ${heroButton(1, hero.boutons[0])}${heroButton(2, hero.boutons[1])}
+        </fieldset>
+        <fieldset><legend>Photo de fond</legend>
+          <div class="checks">
+            ${fSel('fond', 'Source', [['auto', 'Automatique : 1re photo de la 1re galerie'], ['galerie', '1re photo d’une galerie'], ['photo', 'Une photo précise'], ['aleatoire', 'Au hasard à chaque visite'], ['uni', 'Aucune (fond uni)']], hero.fond)}
+            ${when('fond:galerie', fSel('galerieId', 'Galerie', [['', '—'], ...galOptions], hero.galerieId))}
+            ${fSel('effet', 'Effet', [['aucun', 'Aucun'], ['zoom', 'Zoom lent']], hero.effet)}
+          </div>
+          ${when('fond:photo', photoField('photoId', 'Photo', hero.photoId))}
+          <div class="field"><label>Voile sombre sur la photo : <output data-voile>${hero.voile}</output> %</label>
+            <input type="range" name="voile" min="0" max="90" step="5" value="${hero.voile}"></div>
+        </fieldset>
+        <fieldset><legend>Mise en forme</legend>
+          <div class="checks">
+            ${fSel('hauteur', 'Hauteur', [['petite', 'Petite'], ['moyenne', 'Moyenne'], ['grande', 'Grande'], ['plein', 'Plein écran']], hero.hauteur)}
+            ${fSel('align', 'Alignement', [['gauche', 'À gauche'], ['centre', 'Centré']], hero.align)}
+            ${fSel('position', 'Position du texte', [['haut', 'En haut'], ['centre', 'Au milieu'], ['bas', 'En bas']], hero.position)}
+          </div>
+          ${fChk('slash', 'Barre oblique rouge de la charte', hero.slash)}
+          ${fChk('decoupe', 'Bas de bannière découpé en biais', hero.decoupe)}
+        </fieldset>
         <p><button type="submit">Enregistrer la bannière</button></p>
       </form>
-    </section>
+    </div>
 
-    <section class="card">
-      <h2>Grille</h2>
-      <form id="grid-form" class="inline">
-        <div class="field"><label>Colonnes (1 à 24)</label><input type="number" name="columns" min="1" max="24" value="${grid.columns}"></div>
-        <div class="field"><label>Hauteur d’une case (px)</label><input type="number" name="rowHeight" min="40" max="200" value="${grid.rowHeight}"></div>
+    <div data-subpanel="page">
+      <form id="grid-form" class="card">
+        <h2>Grille</h2>
+        <div class="checks">
+          ${fNum('columns', 'Colonnes (1 à 24)', grid.columns, 1, 24)}
+          ${fNum('rowHeight', 'Hauteur d’une case (px)', grid.rowHeight, 40, 200)}
+          ${fNum('gap', 'Espace entre les modules (px)', grid.gap, 0, 48)}
+          ${fSel('largeur', 'Largeur de la page', [['etroite', 'Étroite (960 px)'], ['normale', 'Normale (1280 px)'], ['large', 'Large (1600 px)'], ['pleine', 'Toute la largeur de l’écran']], grid.largeur)}
+        </div>
+        <p class="muted">Positions et tailles des modules sont exprimées en cases. Deux modules affichés ne peuvent pas se chevaucher.</p>
         <button type="submit">Enregistrer la grille</button>
       </form>
-      <p class="muted">Les positions et tailles des modules sont exprimées en cases. Deux modules activés ne peuvent pas se chevaucher.</p>
-    </section>
+    </div>
 
-    <section class="card">
-      <h2>Aperçu</h2>
-      ${gridPreviewHTML(modules, grid)}
-    </section>
-
-    <h2>Modules</h2>
-    <form id="new-module" class="inline">
-      <select name="type" aria-label="Type de module">
-        ${types.map(t => `<option value="${t}">${esc(MODULE_LABELS[t])}</option>`).join('')}
-      </select>
-      <button type="submit">+ Ajouter un module</button>
-    </form>
-    ${modules.length ? modules.map(moduleCard).join('') : '<p class="muted">Aucun module.</p>'}
+    <div data-subpanel="modules" id="modules-zone">
+      <section class="card">
+        <h2>Disposition</h2>
+        <p class="muted">Glissez une boîte pour la déplacer, tirez sa poignée (coin bas droit) pour la redimensionner, cliquez pour ouvrir ses réglages.
+          Les boîtes hachurées sont masquées ; une boîte rouge chevauche un autre module.</p>
+        ${modules.length ? layoutEditorHTML(modules, grid) : '<p class="muted">Aucun module.</p>'}
+      </section>
+      <form id="new-module" class="card inline">
+        <div class="field"><label>Nouveau module</label><select name="type">
+          ${types.map(t => `<option value="${t}">${esc(MODULE_LABELS[t] || t)}</option>`).join('')}
+        </select></div>
+        ${fSel('largeurNouveau', 'Largeur', [[grid.columns, 'Toute la largeur'], [Math.max(1, Math.round(grid.columns / 2)), 'La moitié'], [Math.max(1, Math.round(grid.columns / 3)), 'Un tiers'], [Math.max(1, Math.round(grid.columns / 4)), 'Un quart']], grid.columns)}
+        <button type="submit">+ Ajouter</button>
+      </form>
+      <div class="inline hm-admin-tools">
+        <button type="button" class="secondary" data-open-all>Tout déplier</button>
+        <button type="button" class="secondary" data-close-all>Tout replier</button>
+      </div>
+      ${modules.map(moduleCard).join('')}
+    </div>
 
     ${can(ME, 'post:manage') ? `
-      <h2>Évènements du calendrier</h2>
-      <section class="card">
-        <form id="new-event">
-          <div class="field"><label>Titre</label><input name="title" maxlength="120" required></div>
-          <div class="checks">
-            <div class="field"><label>Début</label><input type="datetime-local" name="startsAt" required></div>
-            <div class="field"><label>Fin (facultatif)</label><input type="datetime-local" name="endsAt"></div>
-            <div class="field"><label>Lieu</label><input name="location" maxlength="120"></div>
-          </div>
-          <button type="submit">+ Ajouter l’évènement</button>
-        </form>
-      </section>
-      ${eventsData.events.map(eventCard).join('')}` : ''}`;
+      <div data-subpanel="evenements" id="events-zone">
+        <section class="card">
+          <h2>Nouvel évènement du calendrier</h2>
+          <form id="new-event">
+            <div class="field"><label>Titre</label><input name="title" maxlength="120" required></div>
+            <div class="checks">
+              <div class="field"><label>Début</label><input type="datetime-local" name="startsAt" required></div>
+              <div class="field"><label>Fin (facultatif)</label><input type="datetime-local" name="endsAt"></div>
+              <div class="field"><label>Lieu</label><input name="location" maxlength="120"></div>
+            </div>
+            <button type="submit">+ Ajouter l’évènement</button>
+          </form>
+        </section>
+        ${eventsData.events.map(eventCard).join('')}
+      </div>` : ''}</div>`;
 
-  // Bannière
-  trackChanges(panel.querySelector('#hero-form'), { saveSel: 'button[type="submit"]' });
-  panel.querySelector('#hero-form').addEventListener('submit', async e => {
-    e.preventDefault();
-    const f = e.target;
-    try {
-      await api('/home/hero', { method: 'PUT', body: {
-        titre: field(f, 'titre').value,
-        sousTitre: field(f, 'sousTitre').value,
-        logo: field(f, 'logo').checked,
-      } });
-      f.dispatchEvent(new Event('saved', { bubbles: true }));
-      say($('#home-msg'), 'Bannière enregistrée.', true);
-    } catch (err) { say($('#home-msg'), err.message); }
+  const msg = $('#home-msg');
+  // Écouteurs posés sur le contenu (recréé à chaque chargement), pas sur le panneau : pas d'accumulation
+  const root = panel.querySelector('.home-admin');
+  // Sous-onglets
+  const showSub = key => {
+    HOME_SUBTAB = key;
+    panel.querySelectorAll('[data-subpanel]').forEach(s => { s.hidden = s.dataset.subpanel !== key; });
+  };
+  HOME_SHOW_SUB = showSub;
+  showSub(HOME_SUBTAB);
+
+  // Champs conditionnels et champs « photo » (toute la page)
+  applyConditions(panel);
+  root.addEventListener('change', () => applyConditions(root));
+  root.addEventListener('input', e => {
+    if (!e.target.matches('.pf-input')) return;
+    const thumb = e.target.parentElement.querySelector('.pf-thumb');
+    thumb.style.backgroundImage = e.target.value ? `url('/api/photos/${Number(e.target.value)}/thumb')` : '';
+  });
+  root.addEventListener('click', async e => {
+    const pick = e.target.closest('[data-pick-photo], [data-clear-photo]');
+    if (!pick) return;
+    const input = pick.parentElement.querySelector('.pf-input');
+    const id = pick.matches('[data-clear-photo]') ? null : await pickPhoto(galleries);
+    if (id === null && !pick.matches('[data-clear-photo]')) return;
+    input.value = id || '';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
   });
 
-  // Grille
-  trackChanges(panel.querySelector('#grid-form'), { saveSel: 'button[type="submit"]' });
-  panel.querySelector('#grid-form').addEventListener('submit', async e => {
+  // ----- Bannière : aperçu en direct -----
+  const heroForm = panel.querySelector('#hero-form');
+  const heroBody = f => ({
+    afficher: field(f, 'afficher').checked,
+    titre: field(f, 'titre').value,
+    sousTitre: field(f, 'sousTitre').value,
+    logo: field(f, 'logo').checked,
+    fond: field(f, 'fond').value,
+    galerieId: field(f, 'galerieId').value ? Number(field(f, 'galerieId').value) : null,
+    photoId: field(f, 'photoId').value ? Number(field(f, 'photoId').value) : null,
+    hauteur: field(f, 'hauteur').value,
+    align: field(f, 'align').value,
+    position: field(f, 'position').value,
+    voile: Number(field(f, 'voile').value),
+    slash: field(f, 'slash').checked,
+    decoupe: field(f, 'decoupe').checked,
+    effet: field(f, 'effet').value,
+    boutons: [1, 2].map(i => ({
+      libelle: field(f, `b${i}Libelle`).value.trim(),
+      url: field(f, `b${i}Url`).value.trim(),
+      style: field(f, `b${i}Style`).value,
+    })).filter(b => b.libelle || b.url),
+  });
+  const previewImage = h => {
+    if (h.fond === 'uni') return null;
+    if (h.fond === 'photo') return h.photoId ? `/api/photos/${h.photoId}/preview` : null;
+    const g = h.fond === 'galerie' ? galleries.find(x => x.id === h.galerieId) : galleries.find(x => x.photoIds.length);
+    return g && g.photoIds.length ? `/api/photos/${g.photoIds[0]}/preview` : null;
+  };
+  const heroPreview = () => {
+    const h = heroBody(heroForm);
+    const el = panel.querySelector('#hero-preview');
+    if (!h.afficher) {
+      el.className = 'hero-preview-off card';
+      el.innerHTML = '<p class="muted">La bannière est masquée : la page commence directement par les modules.</p>';
+      return;
+    }
+    renderHero(el, { ...h, titre: h.titre || 'Nom du club', image: previewImage(h) });
+    el.classList.add('hero-preview');
+    panel.querySelector('[data-voile]').textContent = h.voile;
+  };
+  heroPreview();
+  heroForm.addEventListener('input', heroPreview);
+  heroForm.addEventListener('change', heroPreview);
+  trackChanges(heroForm, { saveSel: 'button[type="submit"]' });
+  heroForm.addEventListener('submit', async e => {
     e.preventDefault();
-    const f = e.target;
     try {
-      await api('/home/grid', { method: 'PUT', body: { columns: Number(field(f, 'columns').value), rowHeight: Number(field(f, 'rowHeight').value) } });
+      await api('/home/hero', { method: 'PUT', body: heroBody(heroForm) });
+      heroForm.dispatchEvent(new Event('saved', { bubbles: true }));
+      say(msg, 'Bannière enregistrée.', true);
+    } catch (err) { say(msg, err.message); }
+  });
+
+  // ----- Grille -----
+  const gridForm = panel.querySelector('#grid-form');
+  trackChanges(gridForm, { saveSel: 'button[type="submit"]' });
+  gridForm.addEventListener('submit', async e => {
+    e.preventDefault();
+    const num = name => Number(field(gridForm, name).value);
+    try {
+      await api('/home/grid', { method: 'PUT', body: { columns: num('columns'), rowHeight: num('rowHeight'), gap: num('gap'), largeur: field(gridForm, 'largeur').value } });
+      say(msg, 'Grille enregistrée.', true);
       TAB_LOADERS.home();
-    } catch (err) { say($('#home-msg'), err.message); }
+    } catch (err) { say(msg, err.message); }
   });
 
-  // Ajout : le nouveau module est placé sous les autres, pleine largeur
+  // ----- Modules -----
+  const zone = panel.querySelector('#modules-zone');
+  const cards = () => [...zone.querySelectorAll('[data-module]')];
+  const openCard = id => {
+    const c = zone.querySelector(`[data-module="${id}"]`);
+    c.open = true;
+    c.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+  const editor = zone.querySelector('.hg-editor');
+  const syncEditor = editor ? setupLayoutEditor(editor, zone, grid.columns, openCard) : () => {};
+  zone.querySelector('[data-open-all]').addEventListener('click', () => cards().forEach(c => { c.open = true; }));
+  zone.querySelector('[data-close-all]').addEventListener('click', () => cards().forEach(c => { c.open = false; }));
+
+  // Une seule sauvegarde pour tous les modules : d'abord la disposition (vérifiée d'un bloc), puis les réglages modifiés
+  const reference = new Map(cards().map(c => [c, changeValues(c)]));
+  const changedCards = () => cards().filter(c => !sameValues(changeValues(c), reference.get(c)));
+  trackChanges(zone, {
+    isDirty: () => changedCards().length > 0,
+    save: async () => {
+      const changed = changedCards();
+      if (!changed.length) return;
+      const num = (c, k) => Number(c.querySelector(`[name="${k}"]`).value);
+      try {
+        await api('/home/layout', {
+          method: 'PUT',
+          body: { modules: cards().map(c => ({
+            id: Number(c.dataset.module), enabled: c.querySelector('[name="enabled"]').checked,
+            x: num(c, 'x'), y: num(c, 'y'), w: num(c, 'w'), h: num(c, 'h'),
+          })) },
+        });
+        for (const c of changed) {
+          const m = modules.find(x => x.id === Number(c.dataset.module));
+          try {
+            await api(`/home/modules/${m.id}`, { method: 'PATCH', body: { params: readModuleParams(m.type, c) } });
+          } catch (err) {
+            c.open = true;
+            throw new Error(`${MODULE_LABELS[m.type]} : ${err.message}`);
+          }
+        }
+        say(msg, 'Modules enregistrés.', true);
+        TAB_LOADERS.home();
+      } catch (err) { say(msg, err.message); throw err; }
+    },
+    cancel: () => {
+      changedCards().forEach(c => restoreValues(c, reference.get(c)));
+      applyConditions(panel);
+      syncEditor();
+    },
+  });
+
+  // Ajout : sous les autres modules, à gauche, avec la largeur choisie
   panel.querySelector('#new-module').addEventListener('submit', async e => {
     e.preventDefault();
+    const type = field(e.target, 'type').value;
+    if (anyChanges() && !(await askModal({
+      title: 'Modifications non enregistrées',
+      text: '<p>Ajouter un module recharge cet onglet : les modifications non enregistrées seront perdues.</p>',
+      confirmLabel: 'Continuer',
+    }))) return;
     try {
       await api('/home/modules', {
         method: 'POST',
-        body: { type: field(e.target, 'type').value, enabled: true, x: 0, y: nextY, w: grid.columns, h: 4, params: {} },
+        body: { type, enabled: true, x: 0, y: nextY, w: Number(field(e.target, 'largeurNouveau').value), h: MODULE_DEFAULT_H[type] || 4, params: {} },
       });
+      say(msg, `Module « ${MODULE_LABELS[type]} » ajouté en bas de la page.`, true);
+      clearTrackers();
       TAB_LOADERS.home();
-    } catch (err) { say($('#home-msg'), err.message); }
+    } catch (err) { say(msg, err.message); }
   });
 
-  // Modules : enregistrer et supprimer
-  trackChanges(panel, { units: '[data-module], [data-event]', saveSel: '[data-save-module], [data-save-event]' });
-  panel.querySelectorAll('[data-save-module]').forEach(btn => btn.addEventListener('click', async () => {
-    const card = panel.querySelector(`[data-module="${btn.dataset.saveModule}"]`);
-    const type = modules.find(m => m.id === Number(btn.dataset.saveModule)).type;
-    const num = name => Number(card.querySelector(`[name="${name}"]`).value);
+  zone.querySelectorAll('[data-dup-module]').forEach(btn => btn.addEventListener('click', async () => {
+    const m = modules.find(x => x.id === Number(btn.dataset.dupModule));
     try {
-      await api(`/home/modules/${btn.dataset.saveModule}`, {
-        method: 'PATCH',
-        body: {
-          enabled: card.querySelector('[name="enabled"]').checked,
-          x: num('x'), y: num('y'), w: num('w'), h: num('h'),
-          params: readModuleParams(type, card),
-        },
-      });
-      say($('#home-msg'), 'Module enregistré.', true);
+      await api('/home/modules', { method: 'POST', body: { type: m.type, enabled: false, x: 0, y: Math.min(nextY, 60 - m.h), w: m.w, h: m.h, params: m.params } });
+      say(msg, 'Copie ajoutée en bas, masquée : placez-la puis affichez-la.', true);
+      clearTrackers();
       TAB_LOADERS.home();
-    } catch (err) { say($('#home-msg'), err.message); }
+    } catch (err) { say(msg, err.message); }
   }));
-  panel.querySelectorAll('[data-del-module]').forEach(btn => btn.addEventListener('click', async () => {
-    if (!confirm('Supprimer ce module ?')) return;
-    await api(`/home/modules/${btn.dataset.delModule}`, { method: 'DELETE' }).catch(() => {});
+  zone.querySelectorAll('[data-del-module]').forEach(btn => btn.addEventListener('click', async () => {
+    const m = modules.find(x => x.id === Number(btn.dataset.delModule));
+    const ok = await askModal({
+      title: 'Supprimer ce module ?',
+      text: `<p>Le module « ${esc(MODULE_LABELS[m.type])}${m.params && m.params.titre ? ` · ${esc(m.params.titre)}` : ''} » et ses réglages seront supprimés. Les photos, billets et évènements ne sont pas touchés.</p>
+        <p class="muted">Pour simplement le retirer de la page, décochez plutôt « Afficher sur la page d’accueil ».</p>`,
+      confirmLabel: 'Supprimer le module',
+      danger: true,
+    });
+    if (!ok) return;
+    await api(`/home/modules/${m.id}`, { method: 'DELETE' }).catch(err => say(msg, err.message));
+    clearTrackers();
     TAB_LOADERS.home();
   }));
 
-  // Évènements (gestionnaires des billets)
+  // ----- Évènements (gestionnaires des billets) -----
+  const eventsZone = panel.querySelector('#events-zone');
+  if (!eventsZone) return;
   const eventBody = form => ({
     title: field(form, 'title').value,
     startsAt: fromLocalInput(field(form, 'startsAt').value),
     endsAt: fromLocalInput(field(form, 'endsAt').value),
     location: field(form, 'location').value || null,
   });
-  const newEvent = panel.querySelector('#new-event');
-  if (newEvent) newEvent.addEventListener('submit', async e => {
+  eventsZone.querySelector('#new-event').addEventListener('submit', async e => {
     e.preventDefault();
     try {
       await api('/home/events', { method: 'POST', body: eventBody(e.target) });
       TAB_LOADERS.home();
-    } catch (err) { say($('#home-msg'), err.message); }
+    } catch (err) { say(msg, err.message); }
   });
-  panel.querySelectorAll('[data-save-event]').forEach(btn => btn.addEventListener('click', async () => {
-    const card = panel.querySelector(`[data-event="${btn.dataset.saveEvent}"]`);
+  trackChanges(eventsZone, { units: '[data-event]', saveSel: '[data-save-event]' });
+  eventsZone.querySelectorAll('[data-save-event]').forEach(btn => btn.addEventListener('click', async () => {
+    const card = eventsZone.querySelector(`[data-event="${btn.dataset.saveEvent}"]`);
     try {
       await api(`/home/events/${btn.dataset.saveEvent}`, { method: 'PATCH', body: eventBody(card) });
-      say($('#home-msg'), 'Évènement enregistré.', true);
-    } catch (err) { say($('#home-msg'), err.message); }
+      card.dispatchEvent(new Event('saved', { bubbles: true }));
+      say(msg, 'Évènement enregistré.', true);
+    } catch (err) { say(msg, err.message); }
   }));
-  panel.querySelectorAll('[data-del-event]').forEach(btn => btn.addEventListener('click', async () => {
-    if (!confirm('Supprimer cet évènement ?')) return;
-    await api(`/home/events/${btn.dataset.delEvent}`, { method: 'DELETE' }).catch(() => {});
+  eventsZone.querySelectorAll('[data-del-event]').forEach(btn => btn.addEventListener('click', async () => {
+    if (!(await askModal({ title: 'Supprimer cet évènement ?', text: '<p>L’évènement sera retiré du calendrier.</p>', confirmLabel: 'Supprimer', danger: true }))) return;
+    await api(`/home/events/${btn.dataset.delEvent}`, { method: 'DELETE' }).catch(err => say(msg, err.message));
     TAB_LOADERS.home();
   }));
 };
 
 async function pageAdmin() {
   if (!requireLogin()) return;
-  const first = adminTabs();
-  if (first) openTab(first);
+  const wanted = adminTabs();
+  if (wanted) openAdmin(wanted.menu, wanted.item);
 }
 
 // ---------- Visionneuse plein écran ----------
