@@ -830,7 +830,7 @@ async function pageContests() {
     ? contests.map(c => `
         <a class="card gallery-link" href="/pages/concours.html?id=${c.id}">
           <h2>${esc(c.title)}</h2>
-          <p class="muted">${esc(CONTEST_STATUS_LABELS[c.status] || c.status)} · ${c.juryCount} juré(s)
+          <p class="muted">${esc(CONTEST_STATUS_LABELS[c.status] || c.status)}
             ${c.juror ? ' · vous êtes juré' : ''}${c.member ? ' · vous êtes membre' : ''}</p>
         </a>`).join('')
     : '<p class="muted">Aucun concours.</p>';
@@ -853,7 +853,6 @@ async function pageContest() {
   $('#contest-title').textContent = contest.title;
 
   const options = [
-    `${contest.juryCount} juré(s)`,
     contest.maxPhotos ? `${contest.maxPhotos} photo(s) max par participant` : 'photos illimitées par participant',
     contest.notesVisibility === 'pendant' ? 'notes visibles pendant' : 'notes visibles à la fin',
   ];
@@ -917,8 +916,6 @@ async function renderContestEditor(contest, id) {
       ${draft ? '' : '<p class="muted">Le concours est ouvert : seuls les membres invités, les jurés et la visibilité des notes peuvent être modifiés.</p>'}
       <form id="contest-edit-form">
         <div class="field"><label>Titre</label><input name="title" value="${esc(contest.title)}" required></div>
-        <div class="field"><label>Nombre de jurés (1 à 20)</label>
-          <input name="juryCount" type="number" min="1" max="20" value="${contest.juryCount}"${draft ? '' : ' disabled'}></div>
         <div class="field"><label>Visibilité des notes</label>
           <select name="notesVisibility">
             <option value="fin"${contest.notesVisibility === 'fin' ? ' selected' : ''}>À la fin du concours</option>
@@ -943,7 +940,6 @@ async function renderContestEditor(contest, id) {
       memberIds: pick('members'),
     };
     if (draft) {
-      body.juryCount = Number(field(form, 'juryCount').value);
       body.jurorIds = pick('jurors');
     }
     try {
@@ -1650,7 +1646,6 @@ TAB_LOADERS.contests = async (flash = null) => {
       <h2>Nouveau concours</h2>
       <form id="con-form">
         <div class="field"><label for="con-f-title">Titre</label><input id="con-f-title" name="title" maxlength="120" required></div>
-        <div class="field"><label for="con-f-jury">Nombre de jurés (1 à 20)</label><input id="con-f-jury" name="juryCount" type="number" min="1" max="20" value="2" required></div>
         <div class="field"><label for="con-f-notes">Visibilité des notes</label><select id="con-f-notes" name="notesVisibility">${notesOptions.map(([v, l]) => `<option value="${v}"${v === 'fin' ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></div>
         <div class="field"><label for="con-f-quota">Photos maximum par participant (facultatif)</label><input id="con-f-quota" name="maxPhotos" type="number" min="1" max="1000" step="1" placeholder="Illimité"></div>
         <div class="field"><label for="con-f-opens">Ouverture automatique (facultatif)</label><input id="con-f-opens" name="opensAt" type="datetime-local"></div>
@@ -1666,7 +1661,7 @@ TAB_LOADERS.contests = async (flash = null) => {
     </section>
     <p id="contests-msg" class="muted" role="status"></p>
     ${contests.length ? `<div class="table-wrap"><table>
-      <thead><tr><th></th><th>Titre</th><th>Statut</th><th>Jurés</th><th>Visibilité des notes</th><th>Ouverture</th><th>Clôture</th><th>Photos max / participant</th><th>Participants</th><th>Photos</th><th></th></tr></thead>
+      <thead><tr><th></th><th>Titre</th><th>Statut</th><th>Visibilité des notes</th><th>Ouverture</th><th>Clôture</th><th>Photos max / participant</th><th>Participants</th><th>Photos</th><th></th></tr></thead>
       <tbody>${contests.map(c => {
         const closed = c.status === 'clos' || c.status === 'archive';
         const draft = c.status === 'brouillon';
@@ -1675,7 +1670,6 @@ TAB_LOADERS.contests = async (flash = null) => {
           <td class="drag-handle" title="Glisser pour changer l'ordre d'affichage">⋮⋮</td>
           <td><input name="title" value="${esc(c.title)}"${closed ? ' disabled' : ''}></td>
           <td>${select('status', statusOptions(c), c.status, false)}</td>
-          <td><input type="number" name="juryCount" min="1" max="20" step="1" value="${c.juryCount}" style="width:5em"${draft ? '' : ' disabled'}></td>
           <td>${select('notesVisibility', notesOptions, c.notesVisibility, closed)}</td>
           <td>${dateField('opensAt', c.opensAt, closed)}</td>
           <td>${dateField('closesAt', c.closesAt, closed)}</td>
@@ -1780,7 +1774,6 @@ TAB_LOADERS.contests = async (flash = null) => {
         const body = {};
         if (v('title').value !== c.title) body.title = v('title').value;
         if (v('status').value !== c.status) body.status = v('status').value;
-        if (draft && Number(v('juryCount').value) !== c.juryCount) body.juryCount = Number(v('juryCount').value);
         if (v('notesVisibility').value !== c.notesVisibility) body.notesVisibility = v('notesVisibility').value;
         if (v('maxPhotos').value !== String(c.maxPhotos ?? '')) body.maxPhotos = v('maxPhotos').value === '' ? null : Number(v('maxPhotos').value);
         if (v('opensAt').value !== toLocalInput(c.opensAt)) body.opensAt = fromLocalInput(v('opensAt').value);
@@ -1824,7 +1817,6 @@ TAB_LOADERS.contests = async (flash = null) => {
         method: 'POST',
         body: {
           title: f.elements.title.value,
-          juryCount: Number(f.elements.juryCount.value),
           notesVisibility: f.elements.notesVisibility.value,
           maxPhotos: quota === '' ? null : Number(quota),
           opensAt: fromLocalInput(f.elements.opensAt.value),
@@ -1871,7 +1863,7 @@ TAB_LOADERS.contests = async (flash = null) => {
     const copy = {
       'brouillon>ouvert': {
         title: 'Ouvrir le concours ?', confirm: 'Ouvrir', done: 'Concours ouvert.',
-        text: `<p>Le concours <strong>${esc(c.title)}</strong> s'ouvre : les membres invités peuvent déposer leurs photos, et les jurés noter. Le nombre de jurés ne sera plus modifiable.</p>`,
+        text: `<p>Le concours <strong>${esc(c.title)}</strong> s'ouvre : les membres invités peuvent déposer leurs photos, et les jurés noter.</p>`,
       },
       'ouvert>pause': {
         title: 'Mettre le concours en pause ?', confirm: 'Mettre en pause', done: 'Concours mis en pause.',

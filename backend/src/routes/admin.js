@@ -310,7 +310,7 @@ router.put('/contests/order', requirePermission('contest:manage'), async (req, r
 router.get('/contests', requirePermission('contest:manage'), async (req, res) => {
   await require('./contests').applySchedules();
   const { rows } = await query(
-    `SELECT c.id, c.title, c.status, c.jury_count AS "juryCount",
+    `SELECT c.id, c.title, c.status,
             c.max_photos AS "maxPhotos", c.opens_at AS "opensAt", c.closes_at AS "closesAt", c.sort_order AS "sortOrder",
             c.notes_visibility AS "notesVisibility", c.gallery_id AS "galleryId", g.kind AS "galleryKind",
             (SELECT COUNT(*)::int FROM photos p WHERE p.gallery_id = c.gallery_id) AS "photoCount",

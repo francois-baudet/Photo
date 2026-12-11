@@ -41,8 +41,7 @@ const quotaOrNull = v => {
 async function applySchedules() {
   await query(
     `UPDATE contests c SET status = 'ouvert'
-      WHERE c.status = 'brouillon' AND c.opens_at IS NOT NULL AND c.opens_at <= now()
-        AND (SELECT COUNT(*) FROM contest_jurors j WHERE j.contest_id = c.id) = c.jury_count`
+      WHERE c.status = 'brouillon' AND c.opens_at IS NOT NULL AND c.opens_at <= now()`
   );
   await query(
     `UPDATE contests SET status = 'clos'
@@ -130,7 +129,7 @@ async function contestPhotos(contest, user) {
 router.get('/', requireAuth, async (req, res) => {
   await applySchedules();
   const { rows } = await query(
-    `SELECT c.id, c.title, c.status, c.jury_count AS "juryCount", c.gallery_id AS "galleryId",
+    `SELECT c.id, c.title, c.status, c.gallery_id AS "galleryId",
             EXISTS (SELECT 1 FROM contest_jurors j WHERE j.contest_id = c.id AND j.user_id = $1) AS juror,
             EXISTS (SELECT 1 FROM contest_members m WHERE m.contest_id = c.id AND m.user_id = $1) AS member
        FROM contests c
@@ -145,7 +144,7 @@ router.get('/', requireAuth, async (req, res) => {
 // POST /api/contests  { title, juryCount, autoNotation, notesVisibility, memberIds, jurorIds }
 // Crée la galerie de type « concours » et le concours associé.
 router.post('/', requireAuth, requirePermission('contest:manage'), async (req, res) => {
-  const { title, juryCount, notesVisibility, maxPhotos, opensAt, closesAt, memberIds = [], jurorIds = [] } = req.body || {};
+  const { title, notesVisibility, maxPhotos, opensAt, closesAt, memberIds = [], jurorIds = [] } = req.body || {};
   const opens = isoOrNull(opensAt);
   const closes = isoOrNull(closesAt);
   if (opens === undefined || closes === undefined) return bad(res, 'date_invalide');
@@ -153,7 +152,6 @@ router.post('/', requireAuth, requirePermission('contest:manage'), async (req, r
   const quota = quotaOrNull(maxPhotos);
   if (quota === undefined) return bad(res, 'quota_invalide');
   if (typeof title !== 'string' || !title.trim() || title.trim().length > 120) return bad(res, 'titre_invalide');
-  if (!Number.isInteger(juryCount) || juryCount < 1 || juryCount > 20) return bad(res, 'nombre_de_jures_invalide');
   if (notesVisibility !== undefined && !NOTES_VISIBILITY.includes(notesVisibility)) return bad(res, 'visibilite_notes_invalide');
   if (!idList(memberIds) || !idList(jurorIds)) return bad(res, 'participants_invalides');
   const invalid = await invalidParticipants(memberIds, jurorIds);
@@ -169,7 +167,7 @@ router.post('/', requireAuth, requirePermission('contest:manage'), async (req, r
       const { rows } = await client.query(
         `INSERT INTO contests (title, jury_count, notes_visibility, created_by, gallery_id, max_photos, opens_at, closes_at, sort_order)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM contests)) RETURNING id`,
-        [title.trim(), juryCount, notesVisibility || 'fin', req.user.id, g[0].id, quota, opens, closes]
+        [title.trim(), null, notesVisibility || 'fin', req.user.id, g[0].id, quota, opens, closes]
       );
       const contestId = rows[0].id;
       for (const userId of memberIds) {
@@ -228,7 +226,6 @@ router.get('/:id', requireAuth, async (req, res) => {
       title: contest.title,
       status: contest.status,
       galleryId: contest.gallery_id,
-      juryCount: contest.jury_count,
       maxPhotos: contest.max_photos,
       opensAt: contest.opens_at,
       closesAt: contest.closes_at,
@@ -254,14 +251,10 @@ router.patch('/:id', requireAuth, requirePermission('contest:manage'), async (re
   // Concours clos ou archivé : seul le statut peut encore changer
   if (isFrozen(contest) && Object.keys(req.body || {}).some(k => k !== 'status')) return bad(res, 'concours_clos');
 
-  const { title, status, juryCount, notesVisibility, maxPhotos, opensAt, closesAt, memberIds, jurorIds } = req.body || {};
-  const isDraft = contest.status === 'brouillon';
+  const { title, status, notesVisibility, maxPhotos, opensAt, closesAt, memberIds, jurorIds } = req.body || {};
 
   if (title !== undefined && (typeof title !== 'string' || !title.trim() || title.trim().length > 120)) {
     return bad(res, 'titre_invalide');
-  }
-  if (juryCount !== undefined && (!Number.isInteger(juryCount) || juryCount < 1 || juryCount > 20)) {
-    return bad(res, 'nombre_de_jures_invalide');
   }
   if (notesVisibility !== undefined && !NOTES_VISIBILITY.includes(notesVisibility)) return bad(res, 'visibilite_notes_invalide');
   // Dates et quota : valeurs effectives (les absentes gardent la valeur actuelle)
@@ -280,23 +273,12 @@ router.patch('/:id', requireAuth, requirePermission('contest:manage'), async (re
     checkJurors: jurorIds !== undefined,
   });
   if (invalid) return bad(res, invalid);
-  if (!isDraft && juryCount !== undefined) {
-    return bad(res, 'concours_ouvert_reglages_figes');
-  }
 
   if (status !== undefined) {
     if (!Object.keys(TRANSITIONS).includes(status)) return bad(res, 'statut_invalide');
     if (status !== contest.status && !(TRANSITIONS[contest.status] || []).includes(status)) {
       return bad(res, 'transition_invalide');
     }
-  }
-  const newJuryCount = juryCount !== undefined ? juryCount : contest.jury_count;
-  if (status === 'ouvert') {
-    const { rows } = await query(
-      'SELECT COUNT(*)::int AS n FROM contest_jurors WHERE contest_id = $1',
-      [contest.id]
-    );
-    if (rows[0].n !== newJuryCount) return bad(res, 'jures_incomplets');
   }
 
   try {
@@ -305,16 +287,14 @@ router.patch('/:id', requireAuth, requirePermission('contest:manage'), async (re
         `UPDATE contests SET
             title = COALESCE($1, title),
             status = COALESCE($2, status),
-            jury_count = $3,
-            notes_visibility = COALESCE($4, notes_visibility),
-            max_photos = $5,
-            opens_at = $6,
-            closes_at = $7
-          WHERE id = $8`,
+            notes_visibility = COALESCE($3, notes_visibility),
+            max_photos = $4,
+            opens_at = $5,
+            closes_at = $6
+          WHERE id = $7`,
         [
           title ? title.trim() : null,
           status || null,
-          newJuryCount,
           notesVisibility ?? null,
           quota,
           opens,
