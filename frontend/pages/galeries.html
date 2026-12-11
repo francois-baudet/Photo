@@ -3,14 +3,16 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <script>try{document.documentElement.dataset.theme=localStorage.getItem("theme")||"dark"}catch(e){document.documentElement.dataset.theme="dark"}</script>
   <title>Galeries · ASCG Photo</title>
   <link rel="stylesheet" href="/css/style.css">
 </head>
 <body data-page="galleries">
   <header class="site">
-    <a class="brand" href="/index.html"><img src="/assets/logo/logo.png" alt="ASCG Photo"></a>
+    <a class="brand" href="/index.html" aria-label="ASCG Photo, accueil"><svg class="brand-mark" viewBox="0 0 40 40" aria-hidden="true"><rect x="3" y="11" width="34" height="23" rx="5" fill="none" stroke="#9e8c7b" stroke-width="3"/><path d="M13 11l3-5h8l3 5" fill="none" stroke="#9e8c7b" stroke-width="3" stroke-linejoin="round"/><circle cx="21" cy="22.5" r="6.5" fill="none" stroke="#9e8c7b" stroke-width="3"/><rect x="4.5" y="18" width="8" height="9" fill="#e5232b"/><path d="M9 38L36 3" stroke="#ff2d35" stroke-width="4" stroke-linecap="round"/></svg><span class="brand-name">ASCG <b>PHOTO</b></span></a>
     <nav class="main" id="nav"></nav>
     <span class="role-switch" id="user-status"></span>
+    <button class="theme-toggle" type="button" data-theme-toggle aria-label="Basculer le thème clair ou sombre" title="Thème clair ou sombre">◐</button>
   </header>
 
   <main id="main">

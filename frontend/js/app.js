@@ -350,6 +350,11 @@ async function pageHome() {
       <h1>${esc(hero.titre)}</h1>
       ${hero.sousTitre ? `<p>${esc(hero.sousTitre)}</p>` : ''}
     </div>`;
+  // Bandeau : photo de la première galerie visible, dans l'ordre du club
+  api('/galleries').then(({ galleries }) => {
+    const g = galleries.find(x => x.thumbIds && x.thumbIds.length);
+    if (g) $('#hero').style.backgroundImage = `url('/api/photos/${g.thumbIds[0]}/preview')`;
+  }).catch(() => {});
   $('#home-grid').innerHTML = modules.length
     ? `<div class="home-grid" style="--cols:${grid.columns};--row-h:${grid.rowHeight}px">${
         modules.map(m => `<section class="hm" style="${placeStyle(m)}">${moduleHTML(m)}</section>`).join('')
@@ -526,18 +531,18 @@ async function refreshGalleries() {
         const href = g.kind === 'concours' && g.contestId
           ? `/pages/concours.html?id=${g.contestId}`
           : `/pages/galerie.html?id=${g.id}`;
+        // Couverture en mosaïque : 1 grande et jusqu'à 3 petites (charte « Chambre noire »)
+        const ids = (g.thumbIds || []).slice(0, 4);
+        const cover = ids.length
+          ? `<div class="gcard-cover n${ids.length}">${ids.map(id => `<span style="background-image:url('/api/photos/${id}/thumb')"></span>`).join('')}</div>`
+          : '<div class="gcard-cover empty">Aucune photo</div>';
         return `
-        <a class="card gallery-link" href="${href}">
-          <div class="card-top">
-          <div>
-          <h2>${esc(g.title)}</h2>
-          <p class="muted">Par ${esc(g.author)} · ${g.photoCount} photo(s)</p>
+        <a class="card gallery-link gcard" href="${href}">
+          ${cover}
+          <div class="gcard-body">
+            <span class="gcard-title">${esc(g.title)}</span>
+            <span class="gcard-meta">${esc(g.author)} · ${g.photoCount} photo(s) <span class="badge">${esc(g.visibility)}</span>${g.kind === 'concours' ? ' <span class="badge">concours</span>' : ''}</span>
           </div>
-          ${g.thumbIds && g.thumbIds.length ? `<div class="card-thumbs">${
-            g.thumbIds.map(id => `<div class="card-thumb" style="background-image:url('/api/photos/${id}/thumb')"></div>`).join('')}</div>` : ''}
-          </div>
-          <span class="badge">${esc(g.visibility)}</span>
-          ${g.kind === 'concours' ? '<span class="badge">concours</span>' : ''}
         </a>`;
       }).join('')
     : '<p class="muted">Aucune galerie accessible.</p>';
@@ -2964,4 +2969,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     const main = $('#main');
     if (main) main.insertAdjacentHTML('afterbegin', `<p class="muted">${esc(err.message)}</p>`);
   }
+});
+
+
+// Thème clair / sombre (sombre par défaut), mémorisé sur ce navigateur
+document.addEventListener('click', e => {
+  if (!e.target.closest('[data-theme-toggle]')) return;
+  const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+  document.documentElement.dataset.theme = next;
+  try { localStorage.setItem('theme', next); } catch (err) { /* navigation privée : pas de mémorisation */ }
 });

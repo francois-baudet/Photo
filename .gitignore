@@ -6,3 +6,4 @@ storage/thumbs/*
 !storage/*/.gitkeep
 storage/full/*
 backups/
+frontend/maquettes/
