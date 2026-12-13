@@ -132,10 +132,13 @@ header.site {
   -webkit-backdrop-filter: saturate(160%) blur(14px);
   border-bottom: 1px solid var(--border);
 }
-header.site .brand { display: inline-flex; align-items: center; gap: 12px; text-decoration: none; color: var(--text); }
-header.site .brand-mark { width: 34px; height: 34px; flex: none; }
-header.site .brand-name { font: 600 1.35rem/1 var(--font-display); letter-spacing: 0.04em; color: var(--text); white-space: nowrap; }
-header.site .brand-name b { color: var(--brand-red); font-weight: 600; }
+header.site .brand { display: inline-flex; flex: none; }
+/* Logo officiel détouré (48px : la barre garde sa hauteur) ; « ASCG » passe en clair sur le thème sombre */
+header.site .brand-logo { display: block; height: 48px; width: auto; }
+:root[data-theme="dark"] header.site .brand-logo { content: url("/assets/logo/logo-480-sombre.png"); }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) header.site .brand-logo { content: url("/assets/logo/logo-480-sombre.png"); }
+}
 
 nav.main { display: flex; flex-wrap: wrap; gap: 26px; font-weight: 500; font-size: 0.95rem; }
 nav.main a { position: relative; text-decoration: none; color: var(--muted); padding: 4px 0; transition: color 0.2s; }

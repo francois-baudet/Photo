@@ -264,7 +264,6 @@ const ERRORS = {
   concours_non_ouvert: 'Le concours n’est pas ouvert à la notation.',
   concours_clos: 'Le concours est clos.',
   non_autorise_a_noter: 'Vous ne pouvez pas noter ce concours.',
-  auto_notation_interdite: 'L’auto-notation est désactivée pour ce concours.',
   note_invalide: 'Note invalide (0 à 20).',
   photo_hors_concours: 'Cette photo n’est pas dans le concours.',
   photo_non_autorisee: 'Vous ne pouvez inscrire que vos propres photos.',
@@ -1614,7 +1613,7 @@ function drawPhotoTable(contest, photos) {
       : '<div class="thumb mini"></div>';
     const info = `${esc(p.title)}${p.author ? `<br><small class="muted">${esc(p.author)}</small>` : ''}`;
     let mine = hasMyScore(p) ? p.myScore : '—';
-    if (canScore && p.ownerId !== ME.id) {
+    if (canScore) {
       mine = `<input type="number" min="0" max="20" step="1" inputmode="numeric" value="${hasMyScore(p) ? p.myScore : ''}" data-photo="${p.id}" aria-label="Ma note pour ${esc(p.title)}">`;
     }
     const cells = anonymous
@@ -3845,7 +3844,6 @@ function registerLightbox(items, context = null) {
     previewUrl: p.previewUrl || null,
     fullUrl: p.fullUrl || null,
     score: hasMyScore(p) ? p.myScore : null,
-    ownPhoto: p.ownerId === ME.id,
   }));
 }
 
@@ -3946,7 +3944,6 @@ function openLightbox(startIndex) {
     if (noteInput) {
       noteInput.value = item.score ?? '';
       noteInput.dataset.photo = item.id;
-      noteInput.disabled = item.ownPhoto;
     }
     if (infoBtn && !infoBox.hidden) renderLightboxInfo(item.id, infoBody, () => LB_ITEMS[current] && LB_ITEMS[current].id === item.id);
     if (strip) {
@@ -4036,8 +4033,7 @@ function compareCellsHtml() {
   return COMPARE_IDS.map(id => {
     const p = CONTEST_VIEW.photos.find(x => x.id === id);
     const src = p.fullUrl || p.previewUrl || '';
-    const own = p.ownerId === ME.id;
-    const note = canScore && !own
+    const note = canScore
       ? `<input type="number" min="0" max="20" step="1" inputmode="numeric" class="cmp-note" data-photo="${p.id}" value="${hasMyScore(p) ? p.myScore : ''}" aria-label="Ma note">`
       : (hasMyScore(p) ? `<span>Ma note : ${p.myScore}</span>` : '<span class="muted">Non notée</span>');
     return `<figure class="cmp-cell">

@@ -346,23 +346,19 @@ router.post('/:id/scores', requireAuth, async (req, res) => {
 
   // La photo doit être dans la galerie du concours
   const { rows: inContest } = await query(
-    'SELECT owner_id FROM photos WHERE id = $1 AND gallery_id = $2',
+    'SELECT 1 FROM photos WHERE id = $1 AND gallery_id = $2',
     [photoId, contest.gallery_id]
   );
   if (!inContest[0]) return bad(res, 'photo_hors_concours');
 
   // Seuls les jurés notent (les membres invités déposent leurs photos sans noter)
   const me = await membershipOf(contest.id, req.user.id);
-  // Toute personne désignée juré du concours peut noter
+  // Toute personne désignée juré peut noter toutes les photos, quel que soit son rôle et même si elle les a déposées
   if (!me.juror) {
     return res.status(403).json({ error: 'non_autorise_a_noter' });
   }
   const kind = 'jury';
 
-  // Un juré ne note jamais sa propre photo
-  if (inContest[0].owner_id === req.user.id) {
-    return res.status(403).json({ error: 'auto_notation_interdite' });
-  }
 
   // Une seule note par personne et par photo ; l'utilisateur peut la modifier tant que le concours est ouvert
   await query(
