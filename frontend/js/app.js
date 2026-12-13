@@ -3,7 +3,6 @@
    Chaque page appelle sa fonction selon l'attribut data-page du <body>. */
 
 const API = '/api';
-const VISIBILITIES = ['public', 'membres', 'admin', 'personne'];
 // ---------- Modifications non enregistrées : barre flottante « Enregistrer / Annuler » ----------
 // Chaque zone suivie (formulaire, cartes, lignes) garde ses valeurs enregistrées. La barre n'apparaît
 // que s'il y a une modification ; elle enregistre ou annule toutes les zones modifiées.
@@ -119,19 +118,31 @@ function trackChanges(root, { units = null, saveSel = null, isDirty = null, save
   refreshSaveBar();
   return tracker;
 }
-const UPLOAD_ACCESS_LABELS = {
-  proprietaire: 'Propriétaire et gestionnaires seulement',
-  membres: 'Tous les membres autorisés à déposer',
-};
 const METADATA_LABELS = {
   camera: 'Boîtier', lens: 'Objectif', iso: 'ISO', aperture: 'Ouverture',
   shutter: 'Vitesse', focal_length: 'Focale', date: 'Date',
 };
-const PERMISSIONS_ADMIN_TABS = {
-  users: 'user:manage', roles: 'role:manage', galleries: 'gallery:manage', contests: 'contest:manage',
-  visibility: 'role:manage', posts: 'post:manage', home: 'settings:manage', files: 'file:manage',
-};
 const ERRORS = {
+  nom_contact_invalide: 'Indiquez votre nom (80 caractères maximum).',
+  sujet_invalide: 'Indiquez un sujet (120 caractères maximum).',
+  message_invalide: 'Écrivez un message (4 000 caractères maximum).',
+  trop_de_messages: 'Trop de messages envoyés récemment. Réessayez dans une heure.',
+  destinataires_invalides: 'Adresses invalides : 5 au maximum, séparées par des virgules.',
+  destinataire_manquant: 'Enregistrez d’abord une adresse de réception.',
+  envoi_non_configure: 'Le serveur d’envoi d’e-mails n’est pas configuré.',
+  envoi_impossible: 'Le serveur d’envoi a refusé ou n’a pas répondu. Le détail est dans le journal de l’API.',
+  sujets_invalides: 'Sujets invalides : 12 au maximum, 120 caractères chacun.',
+  merci_invalide: 'Message de remerciement trop long (300 caractères maximum).',
+  chevauchement_visiteurs: 'Deux modules se chevauchent dans la disposition des visiteurs.',
+  accueil_non_masquable: 'L’accueil ne peut pas être masqué : choisissez Public ou Privé.',
+  rubrique_reservee: 'Cette rubrique n’est pas ouverte à tous.',
+  page_systeme: 'Cette page fait partie du site : seuls sa visibilité et son menu se règlent.',
+  concours_introuvable: 'Ce concours n’existe pas, ou vous n’y avez pas accès.',
+  page_introuvable: 'Cette page n’existe pas, ou vous n’y avez pas accès.',
+  adresse_page_invalide: 'Adresse invalide : utilisez des lettres, des chiffres et des tirets.',
+  adresse_page_prise: 'Cette adresse est déjà utilisée par une autre page (corbeille comprise).',
+  libelle_menu_invalide: 'Libellé du menu : 30 caractères maximum.',
+  dernier_gestionnaire: 'Impossible : le site doit garder au moins un administrateur ou un webmaster actif.',
   titre_invalide: 'Titre invalide.',
   date_invalide: 'Date invalide.',
   dates_ordre_invalide: 'La clôture doit être après l’ouverture.',
@@ -145,7 +156,6 @@ const ERRORS = {
   traitement_echoue: 'Le traitement de ce fichier a échoué.',
   depot_invalide: 'Droit de dépôt invalide.',
   ordre_invalide: "L'ordre d'affichage doit être un nombre entier.",
-  proprietaire_invalide: 'Propriétaire invalide.',
   valeur_manquante: 'Aucune modification à enregistrer.',
   galerie_de_concours: 'Une galerie de concours se supprime avec son concours.',
   mot_de_passe_requis: 'Mot de passe requis pour supprimer.',
@@ -269,9 +279,6 @@ const ERRORS = {
   photo_non_autorisee: 'Vous ne pouvez inscrire que vos propres photos.',
   photos_invalides: 'Sélectionnez au moins une photo.',
   notes_non_visibles: 'Les notes ne sont pas encore visibles.',
-  role_utilise: 'Ce rôle est encore attribué à des utilisateurs.',
-  role_protege: 'Ce rôle ne peut pas être supprimé.',
-  role_admin_protege: 'Les droits du rôle webmaster ne peuvent pas être modifiés.',
   role_existant: 'Ce rôle existe déjà.',
   nom_invalide: 'Nom de rôle invalide (minuscules, chiffres, - et _).',
   libelle_manquant: 'Libellé manquant.',
@@ -294,7 +301,8 @@ const esc = v => String(v ?? '').replace(/[&<>"']/g, c => (
   { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
 ));
 const field = (form, name) => form.querySelector(`[name="${name}"]`);
-const can = (user, code) => !!(user && user.permissions && user.permissions.includes(code));
+// Gestion du site : administrateurs et webmasters (le serveur contrôle chaque action)
+const isManager = () => Boolean(ME && ME.manager);
 const fmtDate = d => (d ? new Date(d).toLocaleDateString('fr-FR') : '');
 
 function say(el, text, ok = false) {
@@ -337,6 +345,29 @@ async function loadMe() {
 }
 
 // Pages de détail rattachées à une rubrique du menu
+// Pages du menu que la personne peut voir (Galeries et Concours compris). Le dernier menu reçu est gardé le temps
+// de la visite, pour s'afficher sans attendre ; le serveur le corrige aussitôt.
+const HOME_LINK = [{ href: '/index.html', label: 'Accueil' }];
+let MENU_PAGES = (() => {
+  try { return JSON.parse(sessionStorage.getItem('menu')) || HOME_LINK; } catch (err) { return HOME_LINK; }
+})();
+function refreshMenu() {
+  return api('/pages').then(({ pages, footer }) => {
+    MENU_PAGES = pages;
+    renderFooter(footer);
+    try { sessionStorage.setItem('menu', JSON.stringify(pages)); } catch (err) { /* navigation privée */ }
+    renderHeader();
+  }).catch(() => {});
+}
+
+// Pied de page : nom du club et pages cochées « pied de page » dans Administration → Pages
+function renderFooter(links) {
+  const el = $('footer.site');
+  if (!el) return;
+  el.innerHTML = `<span>ASCG Photo</span>${links.length
+    ? `<nav aria-label="Pied de page">${links.map(l => `<a href="${esc(l.href)}">${esc(l.label)}</a>`).join('')}</nav>` : ''}`;
+}
+
 const SECTION_OF = {
   '/pages/galerie.html': '/pages/galeries.html',
   '/pages/register.html': '/pages/login.html',
@@ -350,13 +381,8 @@ function renderHeader() {
   const path = location.pathname === '/' ? '/index.html' : location.pathname;
   const here = SECTION_OF[path] || path;
 
-  const links = [
-    ['/index.html', 'Accueil'],
-    ['/pages/galeries.html', 'Galeries'],
-    ['/pages/concours.html', 'Concours'],
-  ];
-  const adminCodes = Object.values(PERMISSIONS_ADMIN_TABS);
-  if (ME && adminCodes.some(code => can(ME, code))) links.push(['/pages/admin.html', 'Administration']);
+  const links = MENU_PAGES.map(p => [p.href, esc(p.label)]);
+  if (isManager()) links.push(['/pages/admin.html', 'Administration']);
 
   nav.innerHTML = links
     .map(([href, label]) => `<a href="${href}"${here === href ? ' aria-current="page"' : ''}>${label}</a>`)
@@ -365,7 +391,7 @@ function renderHeader() {
   const status = $('#user-status');
   if (!status) return;
   status.innerHTML = ME
-    ? `<span class="who">${esc(ME.displayName)}</span> <span class="badge">${esc(ME.role)}</span> · <a href="#" id="logout">Déconnexion</a>`
+    ? `<span class="who">${esc(ME.displayName)}</span> <span class="badge">${esc(ME.roleLabel)}</span> · <a href="#" id="logout">Déconnexion</a>`
     : '<a href="/pages/login.html">Connexion</a>';
 
   const logout = $('#logout');
@@ -376,6 +402,13 @@ function renderHeader() {
       location.href = '/index.html';
     });
   }
+}
+
+// Rubrique fermée à cette personne (visibilité réglée dans Administration → Pages) : vrai si l'erreur a été affichée
+function sectionClosed(err) {
+  if (err.code !== 'rubrique_reservee') return false;
+  $('#main').innerHTML = `<p class="muted">${ME ? 'Cette rubrique n’est pas accessible avec votre compte.' : 'Connectez-vous pour accéder à cette page. <a href="/pages/login.html">Connexion</a>'}</p>`;
+  return true;
 }
 
 function requireLogin() {
@@ -395,7 +428,7 @@ const MODULE_LABELS = {
   presentation: 'Présentation (photo et texte)', video: 'Vidéo', carte: 'Carte et lieu',
   contact: 'Contact et réseaux sociaux', compte: 'Compte à rebours', faq: 'Questions fréquentes',
   separateur: 'Séparateur', photographes: 'Photographes du club', coups_de_coeur: 'Coups de cœur',
-  activite: 'Activité récente',
+  activite: 'Activité récente', formulaire: 'Formulaire de contact',
 };
 // Date relative courte : « aujourd'hui », « hier », « il y a 3 jours », sinon la date
 const relTime = d => {
@@ -445,21 +478,58 @@ function renderHero(el, hero) {
     </div>`;
 }
 
+// ?vue=visiteur dans l'adresse : aperçu de la page telle que la voit une personne sans compte
+const visitorView = () => (qs('vue') === 'visiteur' ? '?vue=visiteur' : '');
+
 async function pageHome() {
-  const { hero, grid, modules } = await api('/home').catch(() => ({
+  const { hero, grid, modules } = await api(`/home${visitorView()}`).catch(err => {
+    if (err.code === 'rubrique_reservee') throw err;
+    return {
     hero: { titre: 'Club photo', sousTitre: '', logo: false }, grid: { columns: 12, rowHeight: 80, gap: 24 }, modules: [],
-  }));
+    };
+  });
   document.title = hero.titre;
+  renderLayout({ hero, grid, modules }, 'Aucun module n’est activé sur la page d’accueil.');
+}
+
+// Page créée depuis l'administration : /p/<adresse>
+async function pageCustom() {
+  const slug = location.pathname.startsWith('/p/') ? decodeURIComponent(location.pathname.slice(3)).replace(/\/+$/, '') : (qs('p') || '');
+  let data;
+  try {
+    data = await api(`/pages/view/${encodeURIComponent(slug)}${visitorView()}`);
+  } catch (err) {
+    $('#hero').hidden = true;
+    $('#home-grid').innerHTML = `<h1>Page introuvable</h1><p class="muted">${esc(err.message)}${ME ? '' : ' <a href="/pages/login.html">Connexion</a>'}</p>`;
+    return;
+  }
+  document.title = `${data.page.title} · ASCG Photo`;
+  renderLayout(data, 'Cette page est vide pour le moment.');
+  if (data.page.canEdit) {
+    $('#main').insertAdjacentHTML('beforeend', `<p class="page-edit"><a class="btn secondary" href="/pages/admin.html?page=${data.page.id}#pages/pages">Modifier cette page</a>${
+      data.page.visibility === 'public' ? '' : ` <span class="badge">${esc(GALLERY_VISIBILITY_LABELS[data.page.visibility])}</span>`}</p>`);
+  }
+}
+
+const FLOW_TYPES = ['texte', 'titre', 'separateur', 'faq', 'formulaire', 'contact', 'liens', 'bouton'];
+
+// Bannière et modules, pour l'accueil et pour les pages
+function renderLayout({ hero, grid, modules }, emptyText) {
+  if (ME && visitorView()) {
+    $('#main').insertAdjacentHTML('beforeend', `<p class="visitor-view">Aperçu : disposition des visiteurs. <a href="${esc(location.pathname)}">Quitter l’aperçu</a></p>`);
+  }
   renderHero($('#hero'), hero);
   $('#main').style.setProperty('--max', HOME_WIDTHS[grid.largeur] || HOME_WIDTHS.normale);
+  // Page faite seulement de textes et de formulaires : les rangées grandissent avec leur contenu, sans barre de défilement
+  const flow = modules.every(m => FLOW_TYPES.includes(m.type));
   $('#home-grid').innerHTML = modules.length
-    ? `<div class="home-grid" style="--cols:${grid.columns};--row-h:${grid.rowHeight}px;--hg-gap:${grid.gap ?? 24}px">${
+    ? `<div class="home-grid${flow ? ' is-flow' : ''}" style="--cols:${grid.columns};--row-h:${grid.rowHeight}px;--hg-gap:${grid.gap ?? 24}px">${
         modules.map(m => {
           const look = moduleLook(m);
           return `<section class="${look.cls}" style="${look.style}">${moduleHTML(m)}</section>`;
         }).join('')
       }</div>`
-    : '<p class="muted">Aucun module n’est activé sur la page d’accueil.</p>';
+    : `<p class="muted">${emptyText}</p>`;
   // Vignettes inaccessibles pour ce visiteur : on les retire plutôt que d'afficher une image cassée
   $('#home-grid').querySelectorAll('img').forEach(img => img.addEventListener('error', () => img.remove()));
   setupCarousels();
@@ -610,7 +680,7 @@ function moduleHTML(m) {
           : '<div class="gcard-cover empty">Aucune photo</div>';
         return `<a class="gcard hm-gcard${P.affichage === 'couverture' ? ' is-cover' : ''}" href="${href(g)}">${cover}
           <div class="gcard-body"><span class="gcard-title">${esc(g.title)}</span>
-          <span class="gcard-meta">${esc(g.author)} · ${g.photoCount} photo(s)</span></div></a>`;
+          <span class="gcard-meta">${authorsLabel(g.authors)}${g.photoCount} photo(s)</span></div></a>`;
       }).join('')}</div>`;
     }
     case 'chiffres': {
@@ -661,6 +731,8 @@ function moduleHTML(m) {
         ${P.adresse ? `<p class="hm-meta">${esc(P.adresse)}</p>` : ''}
         ${P.itineraire === false ? '' : `<p class="hm-meta"><a href="https://www.openstreetmap.org/directions?to=${P.lat}%2C${P.lon}" target="_blank" rel="noopener">Itinéraire ↗</a></p>`}`;
     }
+    case 'formulaire':
+      return head + contactFormHTML(m);
     case 'contact': {
       const R = P.reseaux || {};
       const rows = [
@@ -718,6 +790,52 @@ function moduleHTML(m) {
       return head;
   }
 }
+
+// Formulaire de contact. « precision » est un piège à robots, invisible et hors du parcours au clavier.
+function contactFormHTML(m) {
+  const P = m.params || {};
+  const id = name => `cf-${m.id}-${name}`;
+  const subject = (P.sujets || []).length
+    ? `<select id="${id('subject')}" name="subject" required><option value="">Choisir…</option>${P.sujets.map(s => `<option>${esc(s)}</option>`).join('')}</select>`
+    : `<input id="${id('subject')}" name="subject" maxlength="120" required>`;
+  return `<form class="contact-form" data-contact-form data-merci="${esc(P.merci || 'Merci, votre message est bien envoyé. Nous vous répondrons par e-mail.')}">
+      <div class="contact-form-row">
+        <div class="field"><label for="${id('name')}">Votre nom</label><input id="${id('name')}" name="name" maxlength="80" autocomplete="name" required value="${esc(ME ? ME.displayName : '')}"></div>
+        <div class="field"><label for="${id('email')}">Votre e-mail</label><input id="${id('email')}" name="email" type="email" maxlength="120" autocomplete="email" required value="${esc((ME && ME.email) || '')}"></div>
+      </div>
+      <div class="field"><label for="${id('subject')}">Sujet</label>${subject}</div>
+      <div class="field"><label for="${id('message')}">Message</label><textarea id="${id('message')}" name="message" rows="7" maxlength="4000" required></textarea></div>
+      <div class="contact-form-trap" aria-hidden="true"><label>Ne pas remplir <input name="precision" tabindex="-1" autocomplete="off"></label></div>
+      <p class="muted contact-form-note">Votre nom, votre e-mail et votre message servent uniquement à vous répondre.${
+        (m.data || {}).mentions ? ` <a href="${esc(m.data.mentions)}">Mentions légales</a>` : ''}</p>
+      <p class="inline"><button type="submit">Envoyer</button> <span class="form-error" role="alert"></span></p>
+    </form>`;
+}
+
+document.addEventListener('submit', async e => {
+  const form = e.target.closest('[data-contact-form]');
+  if (!form) return;
+  e.preventDefault();
+  const btn = form.querySelector('button[type="submit"]');
+  btn.disabled = true;
+  say(form.querySelector('.form-error'), '');
+  try {
+    await api('/contact', {
+      method: 'POST',
+      body: Object.fromEntries(['name', 'email', 'subject', 'message', 'precision'].map(k => [k, field(form, k).value])),
+    });
+    const done = document.createElement('p');
+    done.className = 'contact-form-done';
+    done.setAttribute('role', 'status');
+    done.tabIndex = -1;
+    done.textContent = form.dataset.merci;
+    form.replaceWith(done);
+    done.focus();
+  } catch (err) {
+    say(form.querySelector('.form-error'), err.message);
+    btn.disabled = false;
+  }
+});
 
 // Texte mis en forme simplement : **gras**, *italique*, [lien](adresse), ## intertitre, - liste,
 // 1. liste numérotée, > citation. Tout est échappé avant : aucun HTML saisi n'est interprété.
@@ -1059,24 +1177,24 @@ function pageRegister() {
 }
 
 // ---------- Galeries ----------
+// Auteurs des photos d'une galerie : le nom s'il est seul, sinon leur nombre
+const authorsLabel = names => (!names || !names.length ? '' : `${names.length === 1 ? esc(names[0]) : `${names.length} auteurs`} · `);
+
 async function refreshGalleries() {
   const { galleries } = await api('/galleries');
   $('#gallery-list').innerHTML = galleries.length
     ? galleries.map(g => {
-        const href = g.kind === 'concours' && g.contestId
-          ? `/pages/concours.html?id=${g.contestId}`
-          : `/pages/galerie.html?id=${g.id}`;
         // Couverture en mosaïque : 1 grande et jusqu'à 3 petites (charte « Chambre noire »)
         const ids = (g.thumbIds || []).slice(0, 4);
         const cover = ids.length
           ? `<div class="gcard-cover n${ids.length}">${ids.map(id => `<span style="background-image:url('/api/photos/${id}/thumb')"></span>`).join('')}</div>`
           : '<div class="gcard-cover empty">Aucune photo</div>';
         return `
-        <a class="card gallery-link gcard" href="${href}">
+        <a class="card gallery-link gcard" href="/pages/galerie.html?id=${g.id}">
           ${cover}
           <div class="gcard-body">
             <span class="gcard-title">${esc(g.title)}</span>
-            <span class="gcard-meta">${esc(g.author)} · ${g.photoCount} photo(s) <span class="badge">${esc(g.visibility)}</span>${g.kind === 'concours' ? ' <span class="badge">concours</span>' : ''}</span>
+            <span class="gcard-meta">${authorsLabel(g.authors)}${g.photoCount} photo(s) <span class="badge">${esc(GALLERY_VISIBILITY_LABELS[g.visibility])}</span></span>
           </div>
         </a>`;
       }).join('')
@@ -1085,35 +1203,6 @@ async function refreshGalleries() {
 
 async function pageGalleries() {
   await refreshGalleries();
-  // Créer sans gérer : un membre qui peut créer des galeries (sans les gérer) a le formulaire ici.
-  // Un gestionnaire crée depuis l'onglet Galeries de l'administration.
-  if (!can(ME, 'gallery:create') || can(ME, 'gallery:manage')) return;
-
-  $('#btn-new-gallery').hidden = false;
-  const form = $('#gallery-form');
-  // Visibilités proposées à un membre : jamais « Personne » (galerie masquée de tous)
-  $('#g-visibility').innerHTML = ['public', 'membres', 'admin']
-    .map(v => `<option value="${v}">${esc(GALLERY_VISIBILITY_LABELS[v])}</option>`).join('');
-  $('#g-upload').innerHTML = Object.entries(UPLOAD_ACCESS_LABELS)
-    .map(([v, label]) => `<option value="${v}">${esc(label)}</option>`).join('');
-  form.addEventListener('submit', async e => {
-    e.preventDefault();
-    try {
-      await api('/galleries', {
-        method: 'POST',
-        body: {
-          title: field(form, 'title').value,
-          visibility: field(form, 'visibility').value,
-          uploadAccess: field(form, 'uploadAccess').value,
-        },
-      });
-      form.reset();
-      say($('#gallery-msg'), 'Galerie créée.', true);
-      await refreshGalleries();
-    } catch (err) {
-      say($('#gallery-msg'), err.message);
-    }
-  });
 }
 
 const metaLines = meta => Object.entries(meta || {})
@@ -1225,6 +1314,7 @@ async function pageGallery() {
   try {
     data = await api(`/galleries/${id}`);
   } catch (err) {
+    if (sectionClosed(err)) return;
     view.innerHTML = `<p class="muted">${esc(err.message)}</p>`;
     return;
   }
@@ -1386,6 +1476,7 @@ async function pageContest() {
   try {
     data = await api(`/contests/${id}`);
   } catch (err) {
+    if (sectionClosed(err)) return;
     view.innerHTML = `<p class="muted">${esc(err.message)}</p>`;
     return;
   }
@@ -1398,11 +1489,11 @@ async function pageContest() {
   ];
   view.innerHTML = `
     <p class="muted">Statut : <span class="badge">${esc(contest.status)}</span> · ${options.join(' · ')}</p>
-    ${contest.jurors && Array.isArray(contest.jurors) ? `<p class="muted">Jurés : ${contest.jurors.map(j => esc(j.displayName)).join(', ') || '—'}</p>` : ''}
+    ${contest.jurors && contest.jurors.length ? `<p class="muted">Jurés : ${contest.jurors.map(j => esc(j.displayName)).join(', ') || '—'}</p>` : ''}
     ${contest.members && Array.isArray(contest.members) ? `<p class="muted">Membres invités : ${contest.members.map(m => esc(m.displayName)).join(', ') || '—'}</p>` : ''}
     <div id="contest-actions"></div>`;
 
-  if (can(ME, 'contest:manage') && contest.status !== 'clos') {
+  if (isManager() && !['clos', 'archive'].includes(contest.status)) {
     const next = contest.status === 'brouillon' ? 'ouvert' : 'clos';
     const label = next === 'ouvert' ? 'Ouvrir le concours' : 'Clôturer le concours';
     $('#contest-actions').innerHTML = `<button id="advance">${label}</button> <span id="advance-msg" class="muted"></span>`;
@@ -1428,7 +1519,7 @@ async function pageContest() {
   await renderContestActions(contest, id);
   renderPhotos(contest, photos);
   // Moyennes et classements : seulement quand les notes sont visibles (réglage du concours)
-  if (contest.notesVisible && !contest.me.juror) {
+  if (contest.notesVisible && !contest.me.anonymous) {
     $('#ranking-block').hidden = false;
     await renderRanking(id);
   } else {
@@ -1439,21 +1530,19 @@ async function pageContest() {
 }
 
 // Formulaire de modification d'un concours (gestionnaire des concours).
-// Brouillon : tous les réglages. Ouvert : membres et visibilité des notes seulement.
+// Mêmes règles que l'administration : tout est modifiable tant que le concours n'est pas terminé.
 async function renderContestEditor(contest, id) {
-  if (!can(ME, 'contest:manage') || contest.status === 'clos') return;
+  if (!isManager() || ['clos', 'archive'].includes(contest.status)) return;
   const { users } = await api('/contests/people');
   const memberIds = (Array.isArray(contest.members) ? contest.members : []).map(m => m.id);
   const jurorIds = (Array.isArray(contest.jurors) ? contest.jurors : []).map(j => j.id);
-  const draft = contest.status === 'brouillon';
-  const boxes = (name, selected, disabled) => users.filter(u => name !== 'members' || MEMBER_ROLES.includes(u.role)).map(u => `
-    <label class="check"><input type="checkbox" name="${name}" value="${u.id}"${selected.includes(u.id) ? ' checked' : ''}${disabled ? ' disabled' : ''}> ${esc(u.displayName)} <span class="muted">(${esc(u.role)})</span></label>`).join('');
+  const boxes = (name, selected) => users.filter(u => name !== 'members' || MEMBER_ROLES.includes(u.role)).map(u => `
+    <label class="check"><input type="checkbox" name="${name}" value="${u.id}"${selected.includes(u.id) ? ' checked' : ''}> ${esc(u.displayName)} <span class="muted">(${esc(u.role)})</span></label>`).join('');
 
   $('#contest-view').insertAdjacentHTML('beforeend', `
     <button class="toggle" data-toggle="contest-edit">Modifier le concours</button>
     <section class="card" id="contest-edit" hidden>
       <h2>Modifier le concours</h2>
-      ${draft ? '' : '<p class="muted">Le concours est ouvert : seuls les membres invités, les jurés et la visibilité des notes peuvent être modifiés.</p>'}
       <form id="contest-edit-form">
         <div class="field"><label>Titre</label><input name="title" value="${esc(contest.title)}" required></div>
         <div class="field"><label>Visibilité des notes</label>
@@ -1462,9 +1551,9 @@ async function renderContestEditor(contest, id) {
             <option value="pendant"${contest.notesVisibility === 'pendant' ? ' selected' : ''}>Pendant le concours</option>
           </select></div>
         <h3>Membres invités</h3>
-        <div class="checks">${boxes('members', memberIds, false)}</div>
+        <div class="checks">${boxes('members', memberIds)}</div>
         <h3>Jurés</h3>
-        <div class="checks">${boxes('jurors', jurorIds, !draft)}</div>
+        <div class="checks">${boxes('jurors', jurorIds)}</div>
         <p><button type="submit">Enregistrer</button> <span id="contest-edit-msg" class="muted" role="status"></span></p>
       </form>
     </section>`);
@@ -1478,10 +1567,8 @@ async function renderContestEditor(contest, id) {
       title: field(form, 'title').value,
       notesVisibility: field(form, 'notesVisibility').value,
       memberIds: pick('members'),
+      jurorIds: pick('jurors'),
     };
-    if (draft) {
-      body.jurorIds = pick('jurors');
-    }
     try {
       await api(`/contests/${id}`, { method: 'PATCH', body });
       say($('#contest-edit-msg'), 'Concours enregistré.', true);
@@ -1602,7 +1689,7 @@ function renderPhotos(contest, photos) {
 function drawPhotoTable(contest, photos) {
   const jurors = Array.isArray(contest.jurors) ? contest.jurors : [];
   // Juré : photos anonymes et seulement ma note. Les autres voient les notes visibles.
-  const anonymous = Boolean(contest.me.juror);
+  const anonymous = Boolean(contest.me.anonymous);
   const canScore = Boolean(contest.me.canScore);
   const list = viewPhotos(photos);
   registerLightbox(list, { anonymous, canScore });
@@ -1659,46 +1746,46 @@ window.addEventListener('beforeunload', e => {
 });
 
 // ---------- Administration ----------
-// Trois menus thématiques ; chaque menu a ses sous-onglets (même présentation que l'accueil).
-// Sous-onglet : [clé, libellé, panneau, partie du panneau (accueil), permissions requises]
+// Menus thématiques ; chaque menu a ses sous-onglets (même présentation que l'accueil).
+// Sous-onglet : [clé, libellé, panneau]
 const ADMIN_MENUS = [
-  { key: 'accueil', label: 'Accueil', items: [
-    ['banniere', 'Bannière', 'home', 'banniere', ['settings:manage']],
-    ['page', 'Mise en page', 'home', 'page', ['settings:manage']],
-    ['modules', 'Modules', 'home', 'modules', ['settings:manage']],
-    ['evenements', 'Évènements', 'home', 'evenements', ['settings:manage', 'post:manage']],
-    ['billets', 'Billets', 'posts', null, ['post:manage']],
+  { key: 'pages', label: 'Pages', items: [
+    ['pages', 'Pages', 'pages'],
+    ['billets', 'Billets', 'posts'],
+    ['evenements', 'Évènements', 'events'],
+  ] },
+  { key: 'messages', label: 'Messages', items: [
+    ['messages', 'Messages', 'messages'],
   ] },
   { key: 'galeries', label: 'Galeries', items: [
-    ['galeries', 'Galeries', 'galleries', null, ['gallery:manage']],
-    ['concours', 'Concours', 'contests', null, ['contest:manage']],
+    ['galeries', 'Galeries', 'galleries'],
+    ['concours', 'Concours', 'contests'],
   ] },
   { key: 'fichiers', label: 'Fichiers', items: [
-    ['fichiers', 'Fichiers du site', 'files', null, ['file:manage']],
+    ['fichiers', 'Fichiers du site', 'files'],
   ] },
   { key: 'membres', label: 'Membres', items: [
-    ['utilisateurs', 'Utilisateurs', 'users', null, ['user:manage']],
-    ['roles', 'Rôles et droits', 'roles', null, ['role:manage']],
-    ['visibilite', 'Visibilité', 'visibility', null, ['role:manage']],
+    ['utilisateurs', 'Utilisateurs', 'users'],
+    ['roles', 'Rôles et accès', 'roles'],
   ] },
 ];
 let ADMIN_ALLOWED = [];   // menus et sous-onglets accessibles à l'utilisateur
 let ADMIN_CURRENT = null; // { menu, item, panel }
-let HOME_SHOW_SUB = null; // fourni par l'onglet Accueil une fois chargé : change de partie sans recharger
 const TAB_LOADERS = {};
 
 // Construit la barre des menus ; renvoie le menu et le sous-onglet demandés dans l'adresse (#menu/sous-onglet)
 function adminTabs() {
-  ADMIN_ALLOWED = ADMIN_MENUS
-    .map(m => ({ ...m, items: m.items.filter(i => i[4].every(code => can(ME, code))) }))
-    .filter(m => m.items.length);
+  ADMIN_ALLOWED = isManager() ? ADMIN_MENUS : [];
   if (!ADMIN_ALLOWED.length) {
     $('#main').innerHTML = '<p class="muted">Accès refusé.</p>';
     return null;
   }
   const bar = $('#tabs');
   bar.innerHTML = ADMIN_ALLOWED.map(m => `<button class="secondary" data-menu="${m.key}">${m.label}</button>`).join('');
-  bar.querySelectorAll('[data-menu]').forEach(btn => btn.addEventListener('click', () => openAdmin(btn.dataset.menu)));
+  bar.querySelectorAll('[data-menu]').forEach(btn => btn.addEventListener('click', () => {
+    PAGE_EDITED = null; // le menu « Pages » ramène toujours à la liste
+    openAdmin(btn.dataset.menu);
+  }));
   const [menu, item] = decodeURIComponent(location.hash.slice(1)).split('/');
   return { menu, item };
 }
@@ -1718,13 +1805,7 @@ function setAdminCurrent(menu, item) {
 function openAdmin(menuKey, itemKey) {
   const menu = ADMIN_ALLOWED.find(m => m.key === menuKey) || ADMIN_ALLOWED[0];
   const item = menu.items.find(i => i[0] === itemKey) || menu.items[0];
-  const [, , panelKey, part] = item;
-  // Autre partie du même panneau (accueil) : rien n'est rechargé, les modifications en cours sont conservées
-  if (part && HOME_SHOW_SUB && ADMIN_CURRENT && ADMIN_CURRENT.panel === panelKey) {
-    HOME_SHOW_SUB(part);
-    setAdminCurrent(menu, item);
-    return;
-  }
+  const [, , panelKey] = item;
   // Modifications non enregistrées sur l'onglet courant : demander avant de changer
   if (anyChanges()) {
     askModal({
@@ -1741,8 +1822,6 @@ function openAdmin(menuKey, itemKey) {
     return;
   }
   clearTrackers();
-  if (part) HOME_SUBTAB = part;
-  HOME_SHOW_SUB = null;
   setAdminCurrent(menu, item);
   document.querySelectorAll('[data-panel]').forEach(p => { p.hidden = p.dataset.panel !== panelKey; });
   if (TAB_LOADERS[panelKey]) TAB_LOADERS[panelKey]().catch(err => {
@@ -1787,7 +1866,7 @@ TAB_LOADERS.users = async () => {
           <td>${esc(u.username)}</td>
           <td>${esc(u.displayName)}</td>
           <td>${esc(u.email || '—')}</td>
-          <td>${esc(u.role)}</td>
+          <td>${esc((roles.find(r => r.id === u.roleId) || {}).label || u.role)}</td>
           <td>${u.active ? 'oui' : 'non'}</td>
           <td>${u.mustChangePassword ? '<span class="badge">à changer</span>' : ''}</td>
           <td><button class="secondary" data-toggle="edit-user-${u.id}">Modifier</button></td>
@@ -1802,7 +1881,7 @@ TAB_LOADERS.users = async () => {
       <div class="field"><label>Nom affiché</label><input name="displayName"></div>
       <div class="field"><label>E-mail (optionnel)</label><input name="email" type="email"></div>
       <div class="field"><label>Mot de passe (optionnel : sinon un mot de passe provisoire est généré)</label><input name="password" type="password" minlength="8"></div>
-      <div class="field"><label>Rôle</label><select name="roleId">${roleOptions(roles)}</select></div>
+      <div class="field"><label>Rôle</label><select name="roleId">${roleOptions(roles, (roles.find(r => r.name === 'membre') || {}).id)}</select></div>
       <button type="submit">Créer</button>
     </form>
     </section>`;
@@ -1855,8 +1934,8 @@ TAB_LOADERS.users = async () => {
 };
 
 // ---------- Onglet Galeries (administration) ----------
-const GALLERY_VISIBILITY_LABELS = { public: 'Public', membres: 'Membres', admin: 'Admin', personne: 'Personne' };
-const GALLERY_UPLOAD_LABELS = { proprietaire: 'Propriétaire', membres: 'Tous les membres' };
+const GALLERY_VISIBILITY_LABELS = { public: 'Public', prive: 'Privé', masque: 'Masqué' };
+const GALLERY_UPLOAD_LABELS = { membres: 'Tous les membres', gestionnaires: 'Administrateurs seulement' };
 
 // Fenêtre modale. `text` est du HTML : échapper les données. onConfirm(password) peut être async ;
 // si elle lève une erreur, la fenêtre reste ouverte et affiche le message. Résout true si confirmée.
@@ -1915,34 +1994,20 @@ let galleryPageSize = (() => {
 })();
 
 TAB_LOADERS.galleries = async (flash = null) => {
-  const { galleries: all, owners } = await api('/admin/galleries');
+  const { galleries: all } = await api('/admin/galleries');
   // Les galeries de concours se gèrent depuis le concours : elles ne sont pas listées ici
   const galleries = all.filter(g => g.kind !== 'concours');
   const panel = document.querySelector('[data-panel="galleries"]');
   const byId = new Map(galleries.map(g => [g.id, g]));
   const select = (name, labels, selected) => `<select name="${name}">${Object.entries(labels)
     .map(([v, l]) => `<option value="${v}"${v === selected ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
-  const ownerSelect = g => {
-    // Propriétaire désactivé : gardé dans la liste pour ne pas changer la galerie par erreur
-    const list = g.ownerId == null || owners.some(o => o.id === g.ownerId)
-      ? owners : [...owners, { id: g.ownerId, displayName: g.ownerName }];
-    return `<select name="ownerId"><option value=""${g.ownerId == null ? ' selected' : ''}>Club</option>${
-      list.map(o => `<option value="${o.id}"${o.id === g.ownerId ? ' selected' : ''}>${esc(o.displayName)}</option>`).join('')}</select>`;
-  };
-
   panel.innerHTML = `
     <p id="galleries-msg" class="muted" role="status"></p>
-    ${can(ME, 'gallery:create') ? `
     <p><button class="toggle" data-toggle="gal-new">+ Nouvelle galerie</button></p>
     <section class="card" id="gal-new" hidden>
       <h2>Nouvelle galerie</h2>
       <form id="gal-form">
         <div class="field"><label for="gal-g-title">Titre</label><input id="gal-g-title" name="title" maxlength="120" required></div>
-        <fieldset class="field">
-          <legend>Propriétaire</legend>
-          <label class="check"><input type="radio" name="owner" value="club" checked> Galerie du club</label>
-          <label class="check"><input type="radio" name="owner" value="personnelle"> Galerie personnelle</label>
-        </fieldset>
         <div class="field"><label for="gal-g-visibility">Visibilité</label><select id="gal-g-visibility" name="visibility">${
           Object.entries(GALLERY_VISIBILITY_LABELS).map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('')}</select></div>
         <div class="field"><label for="gal-g-upload">Qui peut déposer des photos</label><select id="gal-g-upload" name="uploadAccess">${
@@ -1950,16 +2015,16 @@ TAB_LOADERS.galleries = async (flash = null) => {
         <button type="submit">Créer la galerie</button>
         <span id="gal-form-msg" class="muted" role="status"></span>
       </form>
-    </section>` : ''}
+    </section>
     ${galleries.length ? `<div class="table-wrap"><table>
-      <thead><tr><th></th><th>Nom</th><th>Visibilité</th><th>Qui peut déposer</th><th>Propriétaire</th><th>Photos</th><th></th></tr></thead>
+      <thead><tr><th></th><th>Nom</th><th>Visibilité</th><th>Qui peut déposer</th><th>Auteurs des photos</th><th>Photos</th><th></th></tr></thead>
       <tbody>${galleries.map(g => `
-        <tr data-gallery="${g.id}"${g.visibility === 'personne' ? ' class="gallery-hidden"' : ''}>
+        <tr data-gallery="${g.id}"${g.visibility === 'masque' ? ' class="gallery-hidden"' : ''}>
           <td class="drag-handle" title="Glisser pour changer l'ordre d'affichage">⋮⋮</td>
           <td><input name="title" value="${esc(g.title)}"></td>
           <td>${select('visibility', GALLERY_VISIBILITY_LABELS, g.visibility)}</td>
           <td>${select('uploadAccess', GALLERY_UPLOAD_LABELS, g.uploadAccess)}</td>
-          <td>${ownerSelect(g)}</td>
+          <td title="${esc(g.authors.join(', '))}">${g.authors.length > 2 ? `${g.authors.length} auteurs` : esc(g.authors.join(', ')) || '—'}</td>
           <td>${g.photoCount}</td>
           <td><button type="button" class="secondary" data-del-gallery="${g.id}">Supprimer</button></td>
         </tr>`).join('')}
@@ -1980,7 +2045,7 @@ TAB_LOADERS.galleries = async (flash = null) => {
 
   // Valeurs enregistrées (référence pour repérer les modifications) et ordre enregistré
   const saved = new Map(galleries.map(g => [g.id, {
-    title: g.title, visibility: g.visibility, uploadAccess: g.uploadAccess, ownerId: g.ownerId == null ? null : g.ownerId,
+    title: g.title, visibility: g.visibility, uploadAccess: g.uploadAccess,
   }]));
   const rowEls = () => [...panel.querySelectorAll('tr[data-gallery]')];
   const idOf = r => Number(r.dataset.gallery);
@@ -2019,7 +2084,6 @@ TAB_LOADERS.galleries = async (flash = null) => {
     title: r.querySelector('[name="title"]').value,
     visibility: r.querySelector('[name="visibility"]').value,
     uploadAccess: r.querySelector('[name="uploadAccess"]').value,
-    ownerId: r.querySelector('[name="ownerId"]').value === '' ? null : Number(r.querySelector('[name="ownerId"]').value),
   });
   const rowChanged = r => {
     const ref = saved.get(idOf(r));
@@ -2045,7 +2109,7 @@ TAB_LOADERS.galleries = async (flash = null) => {
     return dirty;
   };
 
-  // Une galerie « personne » ne bouge qu'à l'enregistrement (rechargement du tableau)
+  // Une galerie masquée ne bouge qu'à l'enregistrement (rechargement du tableau)
   panel.addEventListener('input', refresh);
   panel.addEventListener('change', refresh);
 
@@ -2101,10 +2165,6 @@ TAB_LOADERS.galleries = async (flash = null) => {
   // Création : refusée tant que le tableau a des modifications non enregistrées (le rechargement les effacerait)
   const newForm = panel.querySelector('#gal-form');
   if (newForm) {
-    // Galerie du club : les membres autorisés peuvent déposer. Galerie personnelle : propriétaire seul.
-    newForm.querySelectorAll('[name="owner"]').forEach(radio => radio.addEventListener('change', () => {
-      newForm.elements.uploadAccess.value = radio.value === 'personnelle' ? 'proprietaire' : 'membres';
-    }));
     newForm.addEventListener('submit', async e => {
       e.preventDefault();
       if (refresh()) return say(msg, 'Enregistre ou annule les modifications avant de créer une galerie.');
@@ -2115,7 +2175,6 @@ TAB_LOADERS.galleries = async (flash = null) => {
             title: newForm.elements.title.value,
             visibility: newForm.elements.visibility.value,
             uploadAccess: newForm.elements.uploadAccess.value,
-            club: newForm.querySelector('[name="owner"]:checked').value === 'club',
           },
         });
         TAB_LOADERS.galleries({ text: 'Galerie créée.', ok: true });
@@ -2562,130 +2621,42 @@ TAB_LOADERS.contests = async (flash = null) => {
 };
 
 
-// Droits sans fonctionnalité dans l'application : masqués de l'écran (ils restent dans la base)
-const HIDDEN_PERMISSIONS = ['contest:join', 'score:member', 'score:jury', 'invite:create'];
-
-TAB_LOADERS.roles = async (flash = null) => {
-  const [{ roles: allRoles }, { permissions: allPermissions }] = await Promise.all([
-    api('/admin/roles'),
-    api('/admin/permissions'),
-  ]);
-  const panel = document.querySelector('[data-panel="roles"]');
-  // Le webmaster a tous les droits par définition : il n'est pas affiché
-  const roles = allRoles.filter(r => r.name !== 'webmaster');
-  const permissions = allPermissions.filter(p => !HIDDEN_PERMISSIONS.includes(p.code));
-  // Rôles supprimables : même règle que le serveur (admin et visiteur sont protégés)
-  const deletable = r => !['admin', 'visiteur'].includes(r.name);
-
-  panel.innerHTML = `
-    <p class="muted">Cochez les droits de chaque rôle. Le webmaster a tous les droits par définition.</p>
-    <p id="roles-msg" class="muted" role="status"></p>
+// Rôles et accès : rappel des règles du site (fixes, voir backend/src/services/access.js)
+TAB_LOADERS.roles = async () => {
+  const yes = '<span aria-label="oui">✓</span>';
+  const no = '<span class="muted" aria-label="non">—</span>';
+  const roles = ['Webmaster', 'Administrateur', 'Membre', 'Juge', 'Visiteur'];
+  const rules = [
+    ['Voir les galeries publiques', [1, 1, 1, 1, 1]],
+    ['Voir les galeries privées', [1, 1, 1, 0, 0]],
+    ['Entrer dans la page Concours quand elle est privée', [1, 1, 1, 1, 0]],
+    ['Voir les galeries masquées', [1, 1, 0, 0, 0]],
+    ['Déposer et télécharger des photos', [1, 1, 1, 0, 0]],
+    ['Être invité à participer à un concours', [0, 1, 1, 0, 0]],
+    ['Être désigné juré d’un concours', [0, 1, 1, 1, 1]],
+    ['Gérer le site (administration)', [1, 1, 0, 0, 0]],
+  ];
+  document.querySelector('[data-panel="roles"]').innerHTML = `
+    <p class="muted">Les règles sont les mêmes pour tout le site. Le rôle de chaque compte se choisit dans l’onglet Utilisateurs.</p>
     <div class="table-wrap"><table class="roles-table">
-      <thead><tr><th>Droit</th>${roles.map(r => `<th>${esc(r.label)}<br><small class="muted">${esc(r.name)}</small></th>`).join('')}</tr></thead>
-      <tbody>
-        <tr><td><strong>Libellé</strong></td>${roles.map(r => `<td><input name="label" data-role="${r.id}" value="${esc(r.label)}"></td>`).join('')}</tr>
-        ${permissions.map(p => `<tr>
-          <td>${esc(p.label)}</td>
-          ${roles.map(r => `<td><input type="checkbox" name="perm" data-role="${r.id}" value="${esc(p.code)}"${r.permissions.includes(p.code) ? ' checked' : ''}></td>`).join('')}
-        </tr>`).join('')}
-      </tbody>
+      <thead><tr><th></th>${roles.map(r => `<th>${r}</th>`).join('')}</tr></thead>
+      <tbody>${rules.map(([label, values]) => `<tr><td>${label}</td>${values.map(v => `<td>${v ? yes : no}</td>`).join('')}</tr>`).join('')}</tbody>
     </table></div>
-    <p class="inline">${roles.filter(deletable).map(r => `<button type="button" class="secondary" data-del-role="${r.id}">Supprimer « ${esc(r.label)} »</button>`).join(' ')}</p>
-    <button type="button" class="toggle" data-toggle="box-role">+ Nouveau rôle</button>
-    <section class="card" id="box-role" hidden>
-      <form id="new-role" class="inline">
-        <input name="name" placeholder="identifiant (ex. photographe)" required>
-        <input name="label" placeholder="libellé affiché" required>
-        <button type="submit">Créer</button>
-      </form>
+    <section class="card">
+      <h2>Visibilité d’une galerie ou d’une page</h2>
+      <ul>
+        <li><strong>Public</strong> : tout le monde, même sans compte.</li>
+        <li><strong>Privé</strong> : les membres, les administrateurs et les webmasters.</li>
+        <li><strong>Masqué</strong> : elle n’apparaît nulle part sur le site. Seuls les administrateurs et les webmasters peuvent l’ouvrir par son adresse.</li>
+      </ul>
+      <h2>Concours</h2>
+      <ul>
+        <li><strong>Brouillon</strong> : visible des administrateurs et des webmasters.</li>
+        <li><strong>En cours</strong> : visible aussi des membres invités et des jurés. Les jurés ne voient ni les auteurs ni les moyennes.</li>
+        <li><strong>Clos</strong> : visible aussi de tous les membres, et des visiteurs si la page Concours est publique. Les jurés voient les résultats ; les photos ne peuvent plus être ajoutées ni supprimées.</li>
+        <li><strong>Noter</strong> : toute personne désignée juré du concours, quel que soit son rôle.</li>
+      </ul>
     </section>`;
-
-  const msg = $('#roles-msg');
-  if (flash) say(msg, flash.text, flash.ok);
-
-  // État enregistré de chaque rôle : libellé et droits affichés
-  const readState = roleId => ({
-    label: panel.querySelector(`input[name="label"][data-role="${roleId}"]`).value,
-    perms: [...panel.querySelectorAll(`input[name="perm"][data-role="${roleId}"]:checked`)].map(i => i.value).sort(),
-  });
-  const saved = new Map(roles.map(r => [r.id, readState(r.id)]));
-  const changedRoles = () => roles.filter(r => JSON.stringify(readState(r.id)) !== JSON.stringify(saved.get(r.id)));
-
-  // Enregistrement : une requête par rôle modifié. Les droits masqués sont conservés tels quels.
-  const saveRoles = async () => {
-    try {
-      for (const r of changedRoles()) {
-        const hidden = r.permissions.filter(code => HIDDEN_PERMISSIONS.includes(code));
-        const state = readState(r.id);
-        await api(`/admin/roles/${r.id}`, { method: 'PATCH', body: { label: state.label, permissions: [...hidden, ...state.perms] } });
-        saved.set(r.id, state);
-      }
-      TAB_LOADERS.roles({ text: 'Rôles enregistrés.', ok: true });
-    } catch (err) {
-      // Les rôles déjà enregistrés le restent ; les autres gardent leurs modifications
-      say(msg, err.message);
-    }
-  };
-  trackChanges(panel, {
-    isDirty: () => changedRoles().length > 0,
-    save: saveRoles,
-    cancel: () => TAB_LOADERS.roles({ text: 'Modifications annulées.', ok: true }),
-  });
-
-  // Suppression d'un rôle : refusée si des utilisateurs ou des invitations l'utilisent (le serveur le vérifie)
-  panel.querySelectorAll('[data-del-role]').forEach(btn => btn.addEventListener('click', async () => {
-    if (changedRoles().length) return say(msg, 'Enregistre ou annule les modifications avant de supprimer un rôle.');
-    const r = roles.find(x => x.id === Number(btn.dataset.delRole));
-    const done = await askModal({
-      title: 'Supprimer ce rôle ?',
-      text: `<p>Le rôle <strong>${esc(r.label)}</strong> sera supprimé. Il ne doit être attribué à aucun utilisateur.</p>`,
-      confirmLabel: 'Supprimer',
-      danger: true,
-      onConfirm: async () => { await api(`/admin/roles/${r.id}`, { method: 'DELETE' }); },
-    });
-    if (done) TAB_LOADERS.roles({ text: 'Rôle supprimé.', ok: true });
-  }));
-
-  panel.querySelector('#new-role').addEventListener('submit', async e => {
-    e.preventDefault();
-    const f = e.target;
-    try {
-      await api('/admin/roles', { method: 'POST', body: { name: f.elements.name.value, label: f.elements.label.value } });
-      TAB_LOADERS.roles({ text: 'Rôle créé.', ok: true });
-    } catch (err) {
-      say(msg, err.message);
-    }
-  });
-};
-
-TAB_LOADERS.visibility = async () => {
-  const [{ levels }, allRoles] = await Promise.all([api('/admin/visibility'), loadRoles()]);
-  // Administrateur : toujours coché et grisé. Webmaster : colonne masquée (tous les droits).
-  const roles = allRoles.filter(r => r.name !== 'webmaster');
-  const panel = document.querySelector('[data-panel="visibility"]');
-  panel.innerHTML = `
-    <p class="muted">Pour chaque niveau de visibilité, cochez les rôles qui voient les galeries concernées.</p>
-    <p id="vis-msg" class="muted" role="status"></p>
-    <div style="overflow-x:auto"><table>
-      <thead><tr><th>Niveau</th>${roles.map(r => `<th>${esc(r.label)}</th>`).join('')}<th></th></tr></thead>
-      <tbody>${levels.map(l => `
-        <tr data-level="${l.visibility}">
-          <td>${esc(GALLERY_VISIBILITY_LABELS[l.visibility] || l.visibility)}</td>
-          ${roles.map(r => `<td><input type="checkbox" name="role" value="${r.id}"${(r.name === 'admin' || l.roleIds.includes(r.id)) ? ' checked' : ''}${(r.name === 'admin' || l.visibility === 'personne') ? ' disabled' : ''}></td>`).join('')}
-          <td>${l.visibility === 'personne' ? '<span class="muted">Aucun rôle : galerie masquée</span>' : '<button class="secondary" data-save-level="' + l.visibility + '">Enregistrer</button>'}</td>
-        </tr>`).join('')}</tbody>
-    </table></div>`;
-
-  trackChanges(panel, { units: '[data-level]', saveSel: '[data-save-level]' });
-  panel.querySelectorAll('[data-save-level]').forEach(btn => btn.addEventListener('click', async () => {
-    const row = panel.querySelector(`[data-level="${btn.dataset.saveLevel}"]`);
-    const roleIds = [...row.querySelectorAll('[name="role"]:checked')].map(i => Number(i.value));
-    try {
-      await api(`/admin/visibility/${btn.dataset.saveLevel}`, { method: 'PUT', body: { roleIds } });
-      row.dispatchEvent(new Event('saved', { bubbles: true }));
-      say($('#vis-msg'), `Niveau « ${btn.dataset.saveLevel} » enregistré.`, true);
-    } catch (err) { say($('#vis-msg'), err.message); }
-  }));
 };
 
 TAB_LOADERS.posts = async () => {
@@ -2783,7 +2754,7 @@ function pickPhoto(galleries) {
       <div class="modal-box photo-picker" role="dialog" aria-modal="true" aria-label="Choisir une photo">
         <h2>Choisir une photo</h2>
         <div class="field"><label>Galerie</label><select data-pp-gal>${galleries.map(g => `
-          <option value="${g.id}">${esc(g.title)} · ${g.photoIds.length} photo(s)${g.visibility === 'public' ? '' : ` · visibilité ${esc(g.visibility)}`}</option>`).join('')}</select></div>
+          <option value="${g.id}">${esc(g.title)} · ${g.photoIds.length} photo(s)${g.visibility === 'public' ? '' : ` · ${esc(GALLERY_VISIBILITY_LABELS[g.visibility])}`}</option>`).join('')}</select></div>
         <div class="pp-grid" data-pp-grid></div>
         <p class="muted">Seuls les visiteurs qui ont accès à la galerie verront la photo.</p>
         <p class="inline"><button type="button" class="secondary" data-pp-cancel>Annuler</button></p>
@@ -2834,7 +2805,7 @@ const CHIFFRES_LABELS = { membres: 'Membres', galeries: 'Galeries', photos: 'Pho
 const MODULE_DEFAULT_H = {
   titre: 1, bouton: 3, chiffres: 2, liens: 3, photo: 5, carrousel: 5, galeries: 5,
   separateur: 1, compte: 3, faq: 4, contact: 4, carte: 5, video: 5, presentation: 5,
-  photographes: 4, coups_de_coeur: 5, activite: 5,
+  photographes: 4, coups_de_coeur: 5, activite: 5, formulaire: 6,
 };
 
 // Réglages « Contenu » propres à chaque type de module
@@ -2964,6 +2935,10 @@ function moduleContentFields(type, p, { posts, contests, galleries }) {
           ${fNum('zoom', 'Zoom (3 = pays, 19 = rue)', p.zoom || 15, 3, 19)}
         </div>` + fArea('adresse', 'Adresse affichée', p.adresse, 300, 2)
         + fChk('itineraire', 'Lien « Itinéraire »', p.itineraire !== false);
+    case 'formulaire':
+      return titre + fArea('sujets', 'Sujets proposés, un par ligne (vide = sujet libre)', (p.sujets || []).join('\n'), 1600, 4, 'Adhésion\nPartenariat\nAutre demande')
+        + fTxt('merci', 'Message affiché après l’envoi (facultatif)', p.merci, 300, 'Merci, votre message est bien envoyé. Nous vous répondrons par e-mail.')
+        + '<p class="muted">Les messages arrivent dans <a href="#messages/messages" data-go-messages>Administration → Messages</a>, où se règle aussi l’adresse e-mail de réception.</p>';
     case 'contact': {
       const R = p.reseaux || {};
       return titre + fArea('adresse', 'Adresse', p.adresse, 300, 2) + `<div class="checks">
@@ -3082,6 +3057,9 @@ function readModuleParams(type, card) {
       if (parts.length && (parts.length !== 2 || parts.some(Number.isNaN))) params.lat = 'invalide';
       break;
     }
+    case 'formulaire':
+      Object.assign(params, { sujets: (v('sujets') || '').split('\n').map(l => l.trim()).filter(Boolean), merci: v('merci') });
+      break;
     case 'contact':
       Object.assign(params, {
         adresse: v('adresse'), email: v('email'), telephone: v('telephone'), reunions: v('reunions'),
@@ -3106,26 +3084,34 @@ function readModuleParams(type, card) {
 }
 
 // Éditeur de disposition : chaque module est une boîte qu'on déplace (glisser) ou redimensionne (poignée)
-function layoutEditorHTML(modules, grid) {
-  const rows = Math.min(60, modules.reduce((max, m) => Math.max(max, m.y + m.h), 0) + 4);
-  return `<div class="hg-editor" style="--cols:${grid.columns};--row-h:${Math.max(22, Math.round(grid.rowHeight / 2.5))}px;--rows:${rows}">${modules.map(m => `
-    <div class="hg-item" data-item="${m.id}" style="${placeStyle(m)}" title="Glisser pour déplacer, poignée pour redimensionner, clic pour régler">
+// Deux dispositions selon le profil : membres (champs enabled, x, y, w, h), visiteurs (venabled, vx, vy, vw, vh)
+const LAYOUTS = {
+  membres: { label: 'Membres', prefix: '', help: 'Ce que voient les membres et les administrateurs.' },
+  visiteurs: { label: 'Visiteurs', prefix: 'v', help: 'Ce que voient les personnes sans compte et les juges.' },
+};
+let LAYOUT_VIEW = 'membres'; // disposition affichée dans l'éditeur
+const collide = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+function layoutEditorHTML(modules, grid, key) {
+  return `<div class="hg-editor" data-layout="${key}" style="--cols:${grid.columns};--row-h:${Math.max(22, Math.round(grid.rowHeight / 2.5))}px">${modules.map(m => `
+    <div class="hg-item" data-item="${m.id}" title="Glisser pour déplacer, poignée pour redimensionner, clic pour régler">
       <strong>${esc(MODULE_LABELS[m.type] || m.type)}</strong>
       <span>${esc((m.params && m.params.titre) || '')}</span>
-      <small class="hg-size">${m.w} × ${m.h}</small>
+      <small class="hg-size"></small>
       <i class="hg-handle" data-resize aria-hidden="true"></i>
     </div>`).join('')}</div>`;
 }
 
 function setupLayoutEditor(editor, zone, columns, openCard) {
+  const { prefix } = LAYOUTS[editor.dataset.layout];
   const GAP = 6;
   const clampN = (v, min, max) => Math.max(min, Math.min(max, v));
   const card = id => zone.querySelector(`[data-module="${id}"]`);
   const posOf = id => {
     const c = card(id);
-    return Object.fromEntries(['x', 'y', 'w', 'h'].map(k => [k, Number(c.querySelector(`[name="${k}"]`).value) || 0]));
+    return Object.fromEntries(['x', 'y', 'w', 'h'].map(k => [k, Number(c.querySelector(`[name="${prefix}${k}"]`).value) || 0]));
   };
-  const enabledOf = id => card(id).querySelector('[name="enabled"]').checked;
+  const enabledOf = id => card(id).querySelector(`[name="${prefix}enabled"]`).checked;
   // Report des champs des cartes vers l'éditeur, et repérage des chevauchements
   const sync = () => {
     const items = [...editor.querySelectorAll('[data-item]')].map(el => ({ el, ...posOf(el.dataset.item), on: enabledOf(el.dataset.item) }));
@@ -3135,16 +3121,16 @@ function setupLayoutEditor(editor, zone, columns, openCard) {
       a.el.classList.toggle('is-off', !a.on);
       a.el.querySelector('.hg-size').textContent = `${a.w} × ${a.h}`;
       maxY = Math.max(maxY, a.y + a.h);
-      const overlap = items.some(b => b !== a && b.on && a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h);
+      const overlap = items.some(b => b !== a && b.on && collide(a, b));
       a.el.classList.toggle('is-bad', a.x + a.w > columns || (a.on && overlap));
-      const sum = card(a.el.dataset.item).querySelector('.hm-admin-pos');
-      if (sum) sum.textContent = `colonne ${a.x + 1}, ligne ${a.y + 1} · ${a.w} × ${a.h}`;
+      const sum = card(a.el.dataset.item).querySelector(`[data-place="${editor.dataset.layout}"]`);
+      sum.textContent = a.on ? `colonne ${a.x + 1}, ligne ${a.y + 1} · ${a.w} × ${a.h}` : 'non affiché';
     });
     editor.style.setProperty('--rows', String(Math.min(60, maxY + 4)));
   };
   const setPos = (id, p) => {
     const c = card(id);
-    Object.entries(p).forEach(([k, v]) => { c.querySelector(`[name="${k}"]`).value = v; });
+    Object.entries(p).forEach(([k, v]) => { c.querySelector(`[name="${prefix}${k}"]`).value = v; });
     c.dispatchEvent(new Event('input', { bubbles: true }));
     sync();
   };
@@ -3183,19 +3169,54 @@ function setupLayoutEditor(editor, zone, columns, openCard) {
     el.addEventListener('pointerup', up);
     el.addEventListener('pointercancel', up);
   });
-  const onField = e => { if (e.target.matches('[name="x"], [name="y"], [name="w"], [name="h"], [name="enabled"]')) sync(); };
+  const ids = () => [...editor.querySelectorAll('[data-item]')].map(el => el.dataset.item);
+  const shownItems = except => ids().filter(id => id !== except && enabledOf(id)).map(id => ({ id, ...posOf(id) }));
+  const onField = e => {
+    const name = e.target.name;
+    // Un module qui apparaît sur une place déjà prise descend en bas
+    if (name === `${prefix}enabled` && e.type === 'change' && e.target.checked) {
+      const id = e.target.closest('[data-module]').dataset.module;
+      const others = shownItems(id);
+      const p = posOf(id);
+      if (others.some(o => collide(p, o))) setPos(id, { y: Math.min(60 - p.h, Math.max(...others.map(o => o.y + o.h))) });
+    }
+    if (['enabled', 'x', 'y', 'w', 'h'].some(k => name === prefix + k)) sync();
+  };
+  // Remonte chaque module affiché tant que la place au-dessus est libre
+  const compact = () => {
+    const placed = [];
+    shownItems().sort((a, b) => a.y - b.y || a.x - b.x).forEach(m => {
+      while (m.y > 0 && !placed.some(o => collide({ ...m, y: m.y - 1 }, o))) m.y -= 1;
+      placed.push(m);
+      setPos(m.id, { y: m.y });
+    });
+  };
+  // Reprend les modules affichés et les places de l'autre disposition
+  const copyFrom = other => ids().forEach(id => {
+    const get = k => card(id).querySelector(`[name="${other}${k}"]`);
+    card(id).querySelector(`[name="${prefix}enabled"]`).checked = get('enabled').checked;
+    setPos(id, Object.fromEntries(['x', 'y', 'w', 'h'].map(k => [k, get(k).value])));
+  });
   zone.addEventListener('input', onField);
   zone.addEventListener('change', onField);
   sync();
-  return sync;
+  return { sync, compact, copyFrom };
 }
 
-TAB_LOADERS.home = async () => {
-  const panel = document.querySelector('[data-panel="home"]');
-  const [{ hero, grid, modules, types, galleries }, { posts }, eventsData, { contests }] = await Promise.all([
-    api('/home/manage'),
-    can(ME, 'post:manage') ? api('/posts/manage') : Promise.resolve({ posts: [] }),
-    can(ME, 'post:manage') ? api('/home/events') : Promise.resolve({ events: [] }),
+// Éditeur de bannière, grille et modules d'une page (l'accueil garde ses réglages à part : pas de ?page)
+async function loadLayoutEditor(page) {
+  const panel = document.querySelector('[data-panel="pages"]');
+  const isHome = page.system === 'accueil';
+  const suffix = isHome ? '' : `?page=${page.id}`;
+  // Le message affiché (« Module ajouté… ») est repris après le rechargement
+  const reload = async () => {
+    const { textContent, style } = $('#home-msg');
+    await loadLayoutEditor(page);
+    say($('#home-msg'), textContent, !!style.color);
+  };
+  const [{ hero, grid, modules, types, galleries }, { posts }, { contests }] = await Promise.all([
+    api(`/home/manage${suffix}`),
+    api('/posts/manage'),
     api('/contests').catch(() => ({ contests: [] })),
   ]);
   const ctx = { posts, contests, galleries };
@@ -3208,20 +3229,24 @@ TAB_LOADERS.home = async () => {
       <summary>
         <span class="hm-admin-type">${esc(MODULE_LABELS[m.type] || m.type)}</span>
         <span class="muted">${esc(p.titre || '')}</span>
-        <span class="badge">${m.enabled ? 'affiché' : 'masqué'}</span>
-        <small class="muted hm-admin-pos"></small>
+        ${Object.entries(LAYOUTS).map(([k, l]) => `<small class="muted hm-admin-pos">${l.label} : <span data-place="${k}"></span></small>`).join('')}
       </summary>
       <div class="hm-admin-body">
         <fieldset><legend>Contenu</legend>${moduleContentFields(m.type, p, ctx)}</fieldset>
         <fieldset><legend>Apparence</legend>${moduleLookFields(p)}</fieldset>
         <fieldset><legend>Place dans la grille</legend>
-          ${fChk('enabled', 'Afficher sur la page d’accueil', m.enabled)}
-          <div class="checks">
-            ${fNum('x', 'Colonne de départ (0 = à gauche)', m.x, 0, grid.columns - 1)}
-            ${fNum('y', 'Ligne de départ (0 = en haut)', m.y, 0, 59)}
-            ${fNum('w', 'Largeur (cases)', m.w, 1, grid.columns)}
-            ${fNum('h', 'Hauteur (cases)', m.h, 1, 60)}
-          </div>
+          ${Object.entries(LAYOUTS).map(([k, { label, prefix }]) => {
+            const pl = prefix ? m.visitor : m;
+            return `<div data-card-layout="${k}">
+            ${fChk(`${prefix}enabled`, `Afficher dans la disposition « ${label} »`, pl.enabled)}
+            ${when(`${prefix}enabled:true`, `<div class="checks">
+              ${fNum(`${prefix}x`, 'Colonne de départ (0 = à gauche)', pl.x, 0, grid.columns - 1)}
+              ${fNum(`${prefix}y`, 'Ligne de départ (0 = en haut)', pl.y, 0, 59)}
+              ${fNum(`${prefix}w`, 'Largeur (cases)', pl.w, 1, grid.columns)}
+              ${fNum(`${prefix}h`, 'Hauteur (cases)', pl.h, 1, 60)}
+            </div>`)}
+          </div>`;
+          }).join('')}
         </fieldset>
         <p class="inline">
           <button type="button" class="secondary" data-dup-module="${m.id}">Dupliquer</button>
@@ -3231,35 +3256,30 @@ TAB_LOADERS.home = async () => {
     </details>`;
   };
 
-  const eventCard = e => `
-    <section class="card" data-event="${e.id}">
-      <div class="field"><label>Titre</label><input name="title" maxlength="120" value="${esc(e.title)}"></div>
-      <div class="checks">
-        <div class="field"><label>Début</label><input type="datetime-local" name="startsAt" value="${toLocalInput(e.startsAt)}"></div>
-        <div class="field"><label>Fin (facultatif)</label><input type="datetime-local" name="endsAt" value="${toLocalInput(e.endsAt)}"></div>
-        <div class="field"><label>Lieu</label><input name="location" maxlength="120" value="${esc(e.location || '')}"></div>
-      </div>
-      <p class="inline">
-        <button data-save-event="${e.id}">Enregistrer</button>
-        <button class="secondary" data-del-event="${e.id}">Supprimer</button>
-      </p>
-    </section>`;
-
   const heroButton = (i, b = {}) => `<div class="checks">
       ${fTxt(`b${i}Libelle`, `Bouton ${i} : texte`, b.libelle, 40, i === 1 ? 'Voir les galeries' : 'Nous rejoindre')}
       ${fTxt(`b${i}Url`, `Bouton ${i} : lien`, b.url, 300, i === 1 ? '/pages/galeries.html' : 'https://…')}
       ${fSel(`b${i}Style`, `Bouton ${i} : style`, [['plein', 'Plein'], ['contour', 'Contour']], b.style)}
     </div>`;
 
-  const nextY = modules.reduce((max, m) => Math.max(max, m.y + m.h), 0);
+  // Place d'un nouveau module : en bas de chaque disposition
+  const atBottom = (w, h, shown) => {
+    const at = (places, enabled) => ({ enabled, x: 0, y: Math.min(60 - h, places.reduce((max, p) => Math.max(max, p.y + p.h), 0)), w, h });
+    return { ...at(modules, shown === 'membres'), visitor: at(modules.map(m => m.visitor), shown === 'visiteurs') };
+  };
   const subtabs = [['banniere', 'Bannière'], ['page', 'Mise en page'], ['modules', `Modules (${modules.length})`]];
-  if (can(ME, 'post:manage')) subtabs.push(['evenements', 'Évènements']);
   if (!subtabs.some(([k]) => k === HOME_SUBTAB)) HOME_SUBTAB = 'banniere';
 
   panel.innerHTML = `<div class="home-admin">
     <div class="page-head">
-      <a class="btn secondary" href="/index.html" target="_blank" rel="noopener">Voir la page d’accueil ↗</a>
+      <h2>${esc(page.title)}</h2>
+      <span class="inline">
+        <button type="button" class="secondary" data-back-pages>← Toutes les pages</button>
+        <a class="btn secondary" href="${pageHref(page)}" target="_blank" rel="noopener">Voir la page ↗</a>
+        ${page.visibility === 'public' ? `<a class="btn secondary" href="${pageHref(page)}?vue=visiteur" target="_blank" rel="noopener">Voir comme un visiteur ↗</a>` : ''}
+      </span>
     </div>
+    <nav class="subtabs" aria-label="Parties de la page">${subtabs.map(([k, l]) => `<button type="button" data-part="${k}">${l}</button>`).join('')}</nav>
     <p id="home-msg" class="muted" role="status"></p>
 
     <div data-subpanel="banniere">
@@ -3267,7 +3287,7 @@ TAB_LOADERS.home = async () => {
       <form id="hero-form" class="card">
         <fieldset><legend>Textes</legend>
           ${fChk('afficher', 'Afficher la bannière', hero.afficher !== false)}
-          ${fTxt('titre', 'Titre (vide = nom du club)', hero.titre, 80)}
+          ${fTxt('titre', isHome ? 'Titre (vide = nom du club)' : 'Titre (vide = titre de la page)', hero.titre, 80)}
           ${fTxt('sousTitre', 'Sous-titre', hero.sousTitre, 300)}
           ${fChk('logo', 'Afficher le logo', hero.logo)}
         </fieldset>
@@ -3306,7 +3326,7 @@ TAB_LOADERS.home = async () => {
           ${fNum('gap', 'Espace entre les modules (px)', grid.gap, 0, 48)}
           ${fSel('largeur', 'Largeur de la page', [['etroite', 'Étroite (960 px)'], ['normale', 'Normale (1280 px)'], ['large', 'Large (1600 px)'], ['pleine', 'Toute la largeur de l’écran']], grid.largeur)}
         </div>
-        <p class="muted">Positions et tailles des modules sont exprimées en cases. Deux modules affichés ne peuvent pas se chevaucher.</p>
+        <p class="muted">La grille est commune aux deux dispositions (membres et visiteurs). Positions et tailles des modules sont exprimées en cases. Deux modules affichés ne peuvent pas se chevaucher.</p>
         <button type="submit">Enregistrer la grille</button>
       </form>
     </div>
@@ -3315,8 +3335,14 @@ TAB_LOADERS.home = async () => {
       <section class="card">
         <h2>Disposition</h2>
         <p class="muted">Glissez une boîte pour la déplacer, tirez sa poignée (coin bas droit) pour la redimensionner, cliquez pour ouvrir ses réglages.
-          Les boîtes hachurées sont masquées ; une boîte rouge chevauche un autre module.</p>
-        ${modules.length ? layoutEditorHTML(modules, grid) : '<p class="muted">Aucun module.</p>'}
+          Une boîte hachurée n’est pas affichée dans cette disposition ; une boîte rouge chevauche un autre module.</p>
+        ${modules.length ? `<nav class="subtabs" aria-label="Disposition affichée">${Object.entries(LAYOUTS).map(([k, l]) => `<button type="button" data-layout-tab="${k}">${l.label}</button>`).join('')}</nav>
+        ${Object.entries(LAYOUTS).map(([k, l]) => `<p class="muted" data-layout-help="${k}">${l.help}</p>`).join('')}
+        ${Object.keys(LAYOUTS).map(k => layoutEditorHTML(modules, grid, k)).join('')}
+        <p class="inline">
+          <button type="button" class="secondary" data-compact>Supprimer les espaces vides</button>
+          <button type="button" class="secondary" data-copy-layout></button>
+        </p>` : '<p class="muted">Aucun module.</p>'}
       </section>
       <form id="new-module" class="card inline">
         <div class="field"><label>Nouveau module</label><select name="type">
@@ -3332,22 +3358,7 @@ TAB_LOADERS.home = async () => {
       ${modules.map(moduleCard).join('')}
     </div>
 
-    ${can(ME, 'post:manage') ? `
-      <div data-subpanel="evenements" id="events-zone">
-        <section class="card">
-          <h2>Nouvel évènement du calendrier</h2>
-          <form id="new-event">
-            <div class="field"><label>Titre</label><input name="title" maxlength="120" required></div>
-            <div class="checks">
-              <div class="field"><label>Début</label><input type="datetime-local" name="startsAt" required></div>
-              <div class="field"><label>Fin (facultatif)</label><input type="datetime-local" name="endsAt"></div>
-              <div class="field"><label>Lieu</label><input name="location" maxlength="120"></div>
-            </div>
-            <button type="submit">+ Ajouter l’évènement</button>
-          </form>
-        </section>
-        ${eventsData.events.map(eventCard).join('')}
-      </div>` : ''}</div>`;
+    </div>`;
 
   const msg = $('#home-msg');
   // Écouteurs posés sur le contenu (recréé à chaque chargement), pas sur le panneau : pas d'accumulation
@@ -3356,9 +3367,11 @@ TAB_LOADERS.home = async () => {
   const showSub = key => {
     HOME_SUBTAB = key;
     panel.querySelectorAll('[data-subpanel]').forEach(s => { s.hidden = s.dataset.subpanel !== key; });
+    panel.querySelectorAll('[data-part]').forEach(b => b.classList.toggle('is-on', b.dataset.part === key));
   };
-  HOME_SHOW_SUB = showSub;
   showSub(HOME_SUBTAB);
+  panel.querySelectorAll('[data-part]').forEach(b => b.addEventListener('click', () => showSub(b.dataset.part)));
+  panel.querySelector('[data-back-pages]').addEventListener('click', () => { PAGE_EDITED = null; openAdmin('pages', 'pages'); });
 
   // Champs conditionnels et champs « photo » (toute la page)
   applyConditions(panel);
@@ -3415,7 +3428,7 @@ TAB_LOADERS.home = async () => {
       el.innerHTML = '<p class="muted">La bannière est masquée : la page commence directement par les modules.</p>';
       return;
     }
-    renderHero(el, { ...h, titre: h.titre || 'Nom du club', image: previewImage(h) });
+    renderHero(el, { ...h, titre: h.titre || (isHome ? 'Nom du club' : page.title), image: previewImage(h) });
     el.classList.add('hero-preview');
     panel.querySelector('[data-voile]').textContent = h.voile;
   };
@@ -3426,7 +3439,7 @@ TAB_LOADERS.home = async () => {
   heroForm.addEventListener('submit', async e => {
     e.preventDefault();
     try {
-      await api('/home/hero', { method: 'PUT', body: heroBody(heroForm) });
+      await api(`/home/hero${suffix}`, { method: 'PUT', body: heroBody(heroForm) });
       heroForm.dispatchEvent(new Event('saved', { bubbles: true }));
       say(msg, 'Bannière enregistrée.', true);
     } catch (err) { say(msg, err.message); }
@@ -3439,9 +3452,9 @@ TAB_LOADERS.home = async () => {
     e.preventDefault();
     const num = name => Number(field(gridForm, name).value);
     try {
-      await api('/home/grid', { method: 'PUT', body: { columns: num('columns'), rowHeight: num('rowHeight'), gap: num('gap'), largeur: field(gridForm, 'largeur').value } });
+      await api(`/home/grid${suffix}`, { method: 'PUT', body: { columns: num('columns'), rowHeight: num('rowHeight'), gap: num('gap'), largeur: field(gridForm, 'largeur').value } });
       say(msg, 'Grille enregistrée.', true);
-      TAB_LOADERS.home();
+      reload();
     } catch (err) { say(msg, err.message); }
   });
 
@@ -3453,8 +3466,21 @@ TAB_LOADERS.home = async () => {
     c.open = true;
     c.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
-  const editor = zone.querySelector('.hg-editor');
-  const syncEditor = editor ? setupLayoutEditor(editor, zone, grid.columns, openCard) : () => {};
+  const editors = Object.fromEntries([...zone.querySelectorAll('.hg-editor')].map(el => [el.dataset.layout, setupLayoutEditor(el, zone, grid.columns, openCard)]));
+  const syncEditor = () => Object.values(editors).forEach(e => e.sync());
+  const showLayout = key => {
+    LAYOUT_VIEW = key;
+    zone.querySelectorAll('[data-layout-tab]').forEach(b => b.classList.toggle('is-on', b.dataset.layoutTab === key));
+    zone.querySelectorAll('.hg-editor').forEach(el => { el.hidden = el.dataset.layout !== key; });
+    zone.querySelectorAll('[data-layout-help]').forEach(el => { el.hidden = el.dataset.layoutHelp !== key; });
+    zone.querySelector('[data-copy-layout]').textContent = key === 'membres' ? 'Copier la disposition des visiteurs' : 'Copier la disposition des membres';
+  };
+  if (modules.length) {
+    zone.querySelectorAll('[data-layout-tab]').forEach(b => b.addEventListener('click', () => showLayout(b.dataset.layoutTab)));
+    zone.querySelector('[data-compact]').addEventListener('click', () => editors[LAYOUT_VIEW].compact());
+    zone.querySelector('[data-copy-layout]').addEventListener('click', () => editors[LAYOUT_VIEW].copyFrom(LAYOUT_VIEW === 'membres' ? 'v' : ''));
+    showLayout(LAYOUT_VIEW);
+  }
   zone.querySelector('[data-open-all]').addEventListener('click', () => cards().forEach(c => { c.open = true; }));
   zone.querySelector('[data-close-all]').addEventListener('click', () => cards().forEach(c => { c.open = false; }));
 
@@ -3466,26 +3492,28 @@ TAB_LOADERS.home = async () => {
     save: async () => {
       const changed = changedCards();
       if (!changed.length) return;
-      const num = (c, k) => Number(c.querySelector(`[name="${k}"]`).value);
+      const placeOf = (c, prefix) => ({
+        enabled: c.querySelector(`[name="${prefix}enabled"]`).checked,
+        ...Object.fromEntries(['x', 'y', 'w', 'h'].map(k => [k, Number(c.querySelector(`[name="${prefix}${k}"]`).value)])),
+      });
       try {
-        await api('/home/layout', {
+        await api(`/home/layout${suffix}`, {
           method: 'PUT',
           body: { modules: cards().map(c => ({
-            id: Number(c.dataset.module), enabled: c.querySelector('[name="enabled"]').checked,
-            x: num(c, 'x'), y: num(c, 'y'), w: num(c, 'w'), h: num(c, 'h'),
+            id: Number(c.dataset.module), ...placeOf(c, ''), visitor: placeOf(c, 'v'),
           })) },
         });
         for (const c of changed) {
           const m = modules.find(x => x.id === Number(c.dataset.module));
           try {
-            await api(`/home/modules/${m.id}`, { method: 'PATCH', body: { params: readModuleParams(m.type, c) } });
+            await api(`/home/modules/${m.id}${suffix}`, { method: 'PATCH', body: { params: readModuleParams(m.type, c) } });
           } catch (err) {
             c.open = true;
             throw new Error(`${MODULE_LABELS[m.type]} : ${err.message}`);
           }
         }
         say(msg, 'Modules enregistrés.', true);
-        TAB_LOADERS.home();
+        reload();
       } catch (err) { say(msg, err.message); throw err; }
     },
     cancel: () => {
@@ -3495,7 +3523,7 @@ TAB_LOADERS.home = async () => {
     },
   });
 
-  // Ajout : sous les autres modules, à gauche, avec la largeur choisie
+  // Ajout : dans la disposition ouverte, sous les autres modules, avec la largeur choisie
   panel.querySelector('#new-module').addEventListener('submit', async e => {
     e.preventDefault();
     const type = field(e.target, 'type').value;
@@ -3505,23 +3533,23 @@ TAB_LOADERS.home = async () => {
       confirmLabel: 'Continuer',
     }))) return;
     try {
-      await api('/home/modules', {
+      await api(`/home/modules${suffix}`, {
         method: 'POST',
-        body: { type, enabled: true, x: 0, y: nextY, w: Number(field(e.target, 'largeurNouveau').value), h: MODULE_DEFAULT_H[type] || 4, params: {} },
+        body: { type, ...atBottom(Number(field(e.target, 'largeurNouveau').value), MODULE_DEFAULT_H[type] || 4, LAYOUT_VIEW), params: {} },
       });
-      say(msg, `Module « ${MODULE_LABELS[type]} » ajouté en bas de la page.`, true);
+      say(msg, `Module « ${MODULE_LABELS[type]} » ajouté en bas de la disposition « ${LAYOUTS[LAYOUT_VIEW].label} », non affiché dans l’autre.`, true);
       clearTrackers();
-      TAB_LOADERS.home();
+      reload();
     } catch (err) { say(msg, err.message); }
   });
 
   zone.querySelectorAll('[data-dup-module]').forEach(btn => btn.addEventListener('click', async () => {
     const m = modules.find(x => x.id === Number(btn.dataset.dupModule));
     try {
-      await api('/home/modules', { method: 'POST', body: { type: m.type, enabled: false, x: 0, y: Math.min(nextY, 60 - m.h), w: m.w, h: m.h, params: m.params } });
-      say(msg, 'Copie ajoutée en bas, masquée : placez-la puis affichez-la.', true);
+      await api(`/home/modules${suffix}`, { method: 'POST', body: { type: m.type, ...atBottom(m.w, m.h, null), params: m.params } });
+      say(msg, 'Copie ajoutée en bas, non affichée : placez-la puis affichez-la.', true);
       clearTrackers();
-      TAB_LOADERS.home();
+      reload();
     } catch (err) { say(msg, err.message); }
   }));
   zone.querySelectorAll('[data-del-module]').forEach(btn => btn.addEventListener('click', async () => {
@@ -3529,46 +3557,389 @@ TAB_LOADERS.home = async () => {
     const ok = await askModal({
       title: 'Supprimer ce module ?',
       text: `<p>Le module « ${esc(MODULE_LABELS[m.type])}${m.params && m.params.titre ? ` · ${esc(m.params.titre)}` : ''} » et ses réglages seront supprimés. Les photos, billets et évènements ne sont pas touchés.</p>
-        <p class="muted">Pour simplement le retirer de la page, décochez plutôt « Afficher sur la page d’accueil ».</p>`,
+        <p class="muted">Il disparaîtra des deux dispositions. Pour simplement le retirer de l’une, décochez plutôt « Afficher dans la disposition ».</p>`,
       confirmLabel: 'Supprimer le module',
       danger: true,
     });
     if (!ok) return;
-    await api(`/home/modules/${m.id}`, { method: 'DELETE' }).catch(err => say(msg, err.message));
+    await api(`/home/modules/${m.id}${suffix}`, { method: 'DELETE' }).catch(err => say(msg, err.message));
     clearTrackers();
-    TAB_LOADERS.home();
+    reload();
   }));
 
-  // ----- Évènements (gestionnaires des billets) -----
-  const eventsZone = panel.querySelector('#events-zone');
-  if (!eventsZone) return;
+}
+
+// ---------- Administration : évènements du calendrier ----------
+TAB_LOADERS.events = async () => {
+  const panel = document.querySelector('[data-panel="events"]');
+  const { events } = await api('/home/events');
+  const eventCard = e => `
+    <section class="card" data-event="${e.id}">
+      <div class="field"><label>Titre</label><input name="title" maxlength="120" value="${esc(e.title)}"></div>
+      <div class="checks">
+        <div class="field"><label>Début</label><input type="datetime-local" name="startsAt" value="${toLocalInput(e.startsAt)}"></div>
+        <div class="field"><label>Fin (facultatif)</label><input type="datetime-local" name="endsAt" value="${toLocalInput(e.endsAt)}"></div>
+        <div class="field"><label>Lieu</label><input name="location" maxlength="120" value="${esc(e.location || '')}"></div>
+      </div>
+      <p class="inline">
+        <button data-save-event="${e.id}">Enregistrer</button>
+        <button class="secondary" data-del-event="${e.id}">Supprimer</button>
+      </p>
+    </section>`;
+
+  panel.innerHTML = `
+    <p id="events-msg" class="muted" role="status"></p>
+    <section class="card">
+      <h2>Nouvel évènement du calendrier</h2>
+      <form id="new-event">
+        <div class="field"><label>Titre</label><input name="title" maxlength="120" required></div>
+        <div class="checks">
+          <div class="field"><label>Début</label><input type="datetime-local" name="startsAt" required></div>
+          <div class="field"><label>Fin (facultatif)</label><input type="datetime-local" name="endsAt"></div>
+          <div class="field"><label>Lieu</label><input name="location" maxlength="120"></div>
+        </div>
+        <button type="submit">+ Ajouter l’évènement</button>
+      </form>
+    </section>
+    ${events.map(eventCard).join('')}`;
+
+  const msg = $('#events-msg');
   const eventBody = form => ({
     title: field(form, 'title').value,
     startsAt: fromLocalInput(field(form, 'startsAt').value),
     endsAt: fromLocalInput(field(form, 'endsAt').value),
     location: field(form, 'location').value || null,
   });
-  eventsZone.querySelector('#new-event').addEventListener('submit', async e => {
+  panel.querySelector('#new-event').addEventListener('submit', async e => {
     e.preventDefault();
     try {
       await api('/home/events', { method: 'POST', body: eventBody(e.target) });
-      TAB_LOADERS.home();
+      TAB_LOADERS.events();
     } catch (err) { say(msg, err.message); }
   });
-  trackChanges(eventsZone, { units: '[data-event]', saveSel: '[data-save-event]' });
-  eventsZone.querySelectorAll('[data-save-event]').forEach(btn => btn.addEventListener('click', async () => {
-    const card = eventsZone.querySelector(`[data-event="${btn.dataset.saveEvent}"]`);
+  trackChanges(panel, { units: '[data-event]', saveSel: '[data-save-event]' });
+  panel.querySelectorAll('[data-save-event]').forEach(btn => btn.addEventListener('click', async () => {
+    const card = panel.querySelector(`[data-event="${btn.dataset.saveEvent}"]`);
     try {
       await api(`/home/events/${btn.dataset.saveEvent}`, { method: 'PATCH', body: eventBody(card) });
       card.dispatchEvent(new Event('saved', { bubbles: true }));
       say(msg, 'Évènement enregistré.', true);
     } catch (err) { say(msg, err.message); }
   }));
-  eventsZone.querySelectorAll('[data-del-event]').forEach(btn => btn.addEventListener('click', async () => {
+  panel.querySelectorAll('[data-del-event]').forEach(btn => btn.addEventListener('click', async () => {
     if (!(await askModal({ title: 'Supprimer cet évènement ?', text: '<p>L’évènement sera retiré du calendrier.</p>', confirmLabel: 'Supprimer', danger: true }))) return;
     await api(`/home/events/${btn.dataset.delEvent}`, { method: 'DELETE' }).catch(err => say(msg, err.message));
-    TAB_LOADERS.home();
+    TAB_LOADERS.events();
   }));
+};
+
+// ---------- Administration : messages du formulaire de contact ----------
+// Nombre de messages non lus, sur le bouton du menu
+function showUnread(n) {
+  const btn = $('#tabs [data-menu="messages"]');
+  if (btn) btn.textContent = n ? `Messages (${n})` : 'Messages';
+}
+// Lien d'un réglage de module vers l'onglet Messages
+document.addEventListener('click', e => {
+  if (!e.target.closest('[data-go-messages]')) return;
+  e.preventDefault();
+  openAdmin('messages');
+});
+const MAIL_STATUS = {
+  en_attente: 'e-mail en cours d’envoi', envoye: 'copié par e-mail',
+  echec: 'e-mail non envoyé', non_configure: 'pas d’envoi par e-mail',
+};
+
+TAB_LOADERS.messages = async (flash = null) => {
+  const panel = document.querySelector('[data-panel="messages"]');
+  const { recipients, mailConfigured, messages, total } = await api('/contact/manage');
+  showUnread(messages.filter(m => !m.readAt).length);
+  const reply = m => `mailto:${encodeURIComponent(m.email)}?subject=${encodeURIComponent(`Re: ${m.subject}`)}`;
+
+  panel.innerHTML = `<div class="messages-admin">
+    <p data-msg class="muted" role="status"></p>
+    <section class="card" data-contact-settings>
+      <h2>Réception par e-mail</h2>
+      ${fTxt('recipients', 'Adresse qui reçoit les messages (plusieurs : séparées par des virgules, 5 au maximum)', recipients.join(', '), 620, 'contact@exemple.fr')}
+      ${mailConfigured ? '' : '<p class="form-error">Le serveur d’envoi n’est pas encore configuré : les messages arrivent ici, mais aucun e-mail ne part. Renseignez SMTP_HOST, SMTP_USER, SMTP_PASSWORD et MAIL_FROM dans le fichier .env du serveur, puis relancez l’API.</p>'}
+      <p class="inline">
+        <button type="button" data-save-contact>Enregistrer</button>
+        <button type="button" class="secondary" data-test-mail${recipients.length && mailConfigured ? '' : ' disabled'}>Envoyer un e-mail d’essai</button>
+      </p>
+    </section>
+    <h2>Messages reçus</h2>
+    ${total > messages.length ? `<p class="muted">Les ${messages.length} plus récents sur ${total}.</p>` : ''}
+    ${messages.map(m => `
+      <details class="card message-card${m.readAt ? '' : ' is-unread'}" data-message="${m.id}">
+        <summary>
+          <strong>${esc(m.subject)}</strong>
+          <span>${esc(m.name)}</span>
+          ${m.readAt ? '' : '<span class="badge" data-unread>non lu</span>'}
+          <small class="muted">${fmtDateTime(m.createdAt)} · ${MAIL_STATUS[m.mailStatus]}</small>
+        </summary>
+        <p class="muted">De : ${esc(m.name)} · ${esc(m.email)}</p>
+        <p class="message-body">${esc(m.body)}</p>
+        <p class="inline">
+          <a class="btn secondary" href="${reply(m)}">Répondre</a>
+          <button type="button" class="secondary" data-unread-message>Marquer comme non lu</button>
+          <button type="button" class="secondary danger-text" data-del-message>Supprimer</button>
+        </p>
+      </details>`).join('') || '<p class="muted">Aucun message pour le moment.</p>'}
+  </div>`;
+
+  const root = panel.querySelector('.messages-admin');
+  const msg = root.querySelector('[data-msg]');
+  if (flash) say(msg, flash, true);
+  const run = fn => async () => { try { await fn(); } catch (err) { say(msg, err.message); } };
+  const reload = text => { clearTrackers(); return TAB_LOADERS.messages(text); };
+  const settings = root.querySelector('[data-contact-settings]');
+  trackChanges(root, { units: '[data-contact-settings]', saveSel: '[data-save-contact]' });
+
+  settings.querySelector('[data-save-contact]').addEventListener('click', run(async () => {
+    const list = field(settings, 'recipients').value.split(/[\s,;]+/).filter(Boolean);
+    await api('/contact/settings', { method: 'PUT', body: { recipients: list } });
+    await reload(list.length ? 'Adresse de réception enregistrée.' : 'Aucune adresse : les messages arrivent seulement ici.');
+  }));
+  settings.querySelector('[data-test-mail]').addEventListener('click', run(async () => {
+    if (anyChanges()) { say(msg, 'Enregistrez d’abord l’adresse.'); return; }
+    say(msg, 'Envoi en cours…');
+    await api('/contact/test', { method: 'POST' });
+    say(msg, `E-mail d’essai envoyé à ${recipients.join(', ')}.`, true);
+  }));
+
+  const unread = () => root.querySelectorAll('.is-unread').length;
+  const mark = async (card, read) => {
+    await api(`/contact/messages/${card.dataset.message}`, { method: 'PATCH', body: { read } });
+    card.classList.toggle('is-unread', !read);
+    const badge = card.querySelector('[data-unread]');
+    if (read && badge) badge.remove();
+    if (!read && !badge) card.querySelector('summary strong').insertAdjacentHTML('afterend', '<span class="badge" data-unread>non lu</span>');
+    showUnread(unread());
+  };
+  root.querySelectorAll('[data-message]').forEach(card => {
+    // Ouvrir un message le marque comme lu
+    card.addEventListener('toggle', run(async () => {
+      if (card.open && card.classList.contains('is-unread')) await mark(card, true);
+    }));
+    card.querySelector('[data-unread-message]').addEventListener('click', run(async () => {
+      card.open = false;
+      await mark(card, false);
+    }));
+    card.querySelector('[data-del-message]').addEventListener('click', run(async () => {
+      const ok = await askModal({
+        title: 'Supprimer ce message ?',
+        text: `<p>Le message de ${esc(messages.find(m => m.id === Number(card.dataset.message)).name)} sera effacé définitivement du site. La copie reçue par e-mail n’est pas touchée.</p>`,
+        confirmLabel: 'Supprimer le message',
+        danger: true,
+      });
+      if (!ok) return;
+      await api(`/contact/messages/${card.dataset.message}`, { method: 'DELETE' });
+      card.remove();
+      showUnread(unread());
+      say(msg, 'Message supprimé.', true);
+    }));
+  });
+};
+
+// ---------- Administration : pages du site ----------
+// Liste des pages (titre, adresse, visibilité, menu, ordre, corbeille). « Modifier le contenu » ouvre
+// l'éditeur de l'accueil sur la page choisie.
+const pageHref = p => (p.system === 'accueil' ? '/index.html' : p.system ? `/pages/${p.system}.html` : `/p/${p.slug}`);
+let PAGE_EDITED = Number(qs('page')) || null; // page ouverte dans l'éditeur (identifiant)
+
+// Modèles de départ : modules ajoutés à la création [type, colonne, ligne, largeur, hauteur, réglages]
+const PAGE_MODELS = {
+  vide: ['Vide', []],
+  texte: ['Texte', [['texte', 0, 0, 12, 6, { titre: 'Présentation' }]]],
+  club: ['Présentation du club', [['presentation', 0, 0, 12, 5, { titre: 'Le club' }], ['chiffres', 0, 5, 12, 3, {}], ['galeries', 0, 8, 12, 5, { titre: 'Nos galeries' }]]],
+  contact: ['Contact', [['formulaire', 0, 0, 7, 7, { titre: 'Nous écrire' }], ['contact', 7, 0, 5, 3, { titre: 'Nos coordonnées' }], ['carte', 7, 3, 5, 4, { titre: 'Nous trouver' }]]],
+  faq: ['Questions fréquentes', [['faq', 0, 0, 12, 7, { titre: 'Questions fréquentes' }]]],
+};
+
+TAB_LOADERS.pages = async (flash = null) => {
+  const panel = document.querySelector('[data-panel="pages"]');
+  const { pages } = await api('/pages/manage');
+  const edited = pages.find(p => p.id === PAGE_EDITED && !p.deletedAt && (!p.system || p.system === 'accueil'));
+  if (edited) return loadLayoutEditor(edited);
+  PAGE_EDITED = null;
+
+  const live = pages.filter(p => !p.deletedAt);
+  const trash = pages.filter(p => p.deletedAt);
+  // Pages du site : l'accueil se compose comme les autres ; Galeries et Concours ont un contenu automatique
+  const SYSTEM_HELP = {
+    accueil: '<strong>Public</strong> : tout le monde. <strong>Privé</strong> : toute personne connectée ; les autres voient une invitation à se connecter.',
+    galeries: '<strong>Public</strong> : les visiteurs voient les galeries publiques. <strong>Privé</strong> : réservé aux membres. <strong>Masqué</strong> : administrateurs et webmasters seulement. Chaque galerie garde en plus sa propre visibilité.',
+    concours: '<strong>Public</strong> : les visiteurs voient les concours clos et leur classement. <strong>Privé</strong> : membres, juges et jurés. <strong>Masqué</strong> : administrateurs et webmasters seulement ; les jurés ne peuvent alors plus noter.',
+  };
+  const visibility = (val, system) => fSel('visibility', 'Visibilité',
+    Object.entries(GALLERY_VISIBILITY_LABELS).filter(([v]) => system !== 'accueil' || v !== 'masque'), val);
+
+  panel.innerHTML = `<div class="pages-admin">
+    <p class="muted">Chaque page se compose avec les mêmes modules que l’accueil. Une page masquée n’est visible que des administrateurs et des webmasters : pratique pour la préparer.</p>
+    <p data-msg class="muted" role="status"></p>
+    <p><button type="button" class="toggle" data-toggle="box-page">+ Nouvelle page</button></p>
+    <section class="card" id="box-page" hidden>
+      <form data-new-page>
+        ${fTxt('title', 'Titre', '', 80, 'Ex. : Le club')}
+        <div class="checks">
+          ${fSel('model', 'Modèle de départ', Object.entries(PAGE_MODELS).map(([k, [l]]) => [k, l]), 'texte')}
+          ${visibility('masque')}
+        </div>
+        ${fChk('inMenu', 'Afficher dans le menu du site', true)}
+        <button type="submit">Créer la page</button>
+      </form>
+    </section>
+    ${live.map((p, i) => `
+      <section class="card page-card" data-page-id="${p.id}">
+        <div class="page-card-head">
+          <span class="page-card-order">
+            <button type="button" class="secondary" data-move="-1" aria-label="Monter « ${esc(p.title)} »"${i === 0 ? ' disabled' : ''}>↑</button>
+            <button type="button" class="secondary" data-move="1" aria-label="Descendre « ${esc(p.title)} »"${i === live.length - 1 ? ' disabled' : ''}>↓</button>
+          </span>
+          <strong>${esc(p.title)}</strong>
+          <span class="badge">${esc(GALLERY_VISIBILITY_LABELS[p.visibility])}</span>
+          ${p.inMenu ? `<span class="badge">${p.visibility === 'masque' ? 'menu : après publication' : 'dans le menu'}</span>` : ''}
+          ${p.inFooter ? `<span class="badge">${p.visibility === 'masque' ? 'pied de page : après publication' : 'pied de page'}</span>` : ''}
+          <small class="muted">${p.system ? 'page du site' : ''}${p.system === 'accueil' ? ' · ' : ''}${p.system && p.system !== 'accueil' ? '' : `${p.moduleCount} module(s)`}</small>
+        </div>
+        ${p.system ? `<p class="muted">${SYSTEM_HELP[p.system]}</p>` : ''}
+        <div class="checks">
+          ${p.system ? '' : fTxt('title', 'Titre', p.title, 80) + fTxt('slug', 'Adresse : /p/…', p.slug, 60)}
+          ${visibility(p.visibility, p.system)}
+          ${fTxt('menuLabel', 'Libellé dans le menu (vide = titre)', p.menuLabel, 30)}
+        </div>
+        ${fChk('inMenu', 'Afficher dans le menu du site', p.inMenu)}
+        ${fChk('inFooter', 'Afficher dans le pied de page', p.inFooter)}
+        <p class="inline">
+          <button type="button" data-save-page>Enregistrer</button>
+          ${p.system && p.system !== 'accueil' ? '' : '<button type="button" data-edit-page>Modifier le contenu</button>'}
+          <a class="btn secondary" href="${pageHref(p)}" target="_blank" rel="noopener">Voir ↗</a>
+          ${p.system ? '' : `<button type="button" class="secondary" data-copy-page>Dupliquer</button>
+          <button type="button" class="secondary danger-text" data-trash-page>Mettre à la corbeille</button>`}
+        </p>
+      </section>`).join('')}
+    ${trash.length ? `<h2>Corbeille</h2>${trash.map(p => `
+      <section class="card page-card is-trash" data-trashed="${p.id}">
+        <strong>${esc(p.title)}</strong> <small class="muted">/p/${esc(p.slug)} · ${p.moduleCount} module(s)</small>
+        <p class="inline">
+          <button type="button" class="secondary" data-restore-page>Restaurer</button>
+          <button type="button" class="secondary danger-text" data-delete-page>Supprimer définitivement</button>
+        </p>
+      </section>`).join('')}` : ''}
+  </div>`;
+
+  const root = panel.querySelector('.pages-admin');
+  const msg = root.querySelector('[data-msg]');
+  if (flash) say(msg, flash, true);
+  const reload = text => {
+    clearTrackers();
+    refreshMenu();
+    return TAB_LOADERS.pages(text);
+  };
+  // Les actions qui rechargent la liste préviennent si des champs modifiés seraient perdus
+  const safe = async () => !anyChanges() || askModal({
+    title: 'Modifications non enregistrées',
+    text: '<p>Cette action recharge la liste : les modifications non enregistrées seront perdues.</p>',
+    confirmLabel: 'Continuer',
+  });
+  const run = fn => async e => {
+    try { await fn(e); } catch (err) { say(msg, err.message); }
+  };
+
+  trackChanges(root, { units: '[data-page-id]', saveSel: '[data-save-page]' });
+
+  root.querySelector('[data-new-page]').addEventListener('submit', async e => {
+    e.preventDefault();
+    const f = e.target;
+    const modules = PAGE_MODELS[field(f, 'model').value][1];
+    await run(async () => {
+      if (!(await safe())) return;
+      const { page } = await api('/pages', {
+        method: 'POST',
+        body: { title: field(f, 'title').value, visibility: field(f, 'visibility').value, inMenu: field(f, 'inMenu').checked },
+      });
+      for (const [type, x, y, w, h, params] of modules) {
+        await api(`/home/modules?page=${page.id}`, { method: 'POST', body: { type, x, y, w, h, params } });
+      }
+      // La page s'ouvre directement sur ses modules
+      PAGE_EDITED = page.id;
+      HOME_SUBTAB = 'modules';
+      await reload();
+    })();
+  });
+
+  root.querySelectorAll('[data-page-id]').forEach(card => {
+    const id = Number(card.dataset.pageId);
+    const p = live.find(x => x.id === id);
+    const on = (sel, fn) => card.querySelectorAll(sel).forEach(b => b.addEventListener('click', run(fn)));
+    on('[data-save-page]', async () => {
+      await api(`/pages/${id}`, {
+        method: 'PATCH',
+        body: {
+          ...(p.system ? {} : { title: field(card, 'title').value, slug: field(card, 'slug').value }),
+          visibility: field(card, 'visibility').value,
+          menuLabel: field(card, 'menuLabel').value, inMenu: field(card, 'inMenu').checked,
+          inFooter: field(card, 'inFooter').checked,
+        },
+      });
+      card.dispatchEvent(new Event('saved', { bubbles: true }));
+      say(msg, 'Page enregistrée.', true);
+      // Plusieurs pages peuvent être enregistrées d'un coup : la liste est rechargée une fois tout enregistré
+      if (!anyChanges()) await reload('Page enregistrée.');
+    });
+    on('[data-edit-page]', async () => {
+      if (!(await safe())) return;
+      PAGE_EDITED = id;
+      HOME_SUBTAB = 'modules';
+      await reload();
+    });
+    on('[data-move]', async e => {
+      if (!(await safe())) return;
+      const ids = live.map(x => x.id);
+      const i = ids.indexOf(id);
+      const j = i + Number(e.currentTarget ? e.currentTarget.dataset.move : e.target.closest('[data-move]').dataset.move);
+      [ids[i], ids[j]] = [ids[j], ids[i]];
+      await api('/pages/order', { method: 'PUT', body: { ids } });
+      await reload('Ordre enregistré.');
+    });
+    on('[data-copy-page]', async () => {
+      if (!(await safe())) return;
+      await api(`/pages/${id}/dupliquer`, { method: 'POST' });
+      await reload('Copie créée, masquée et hors du menu.');
+    });
+    on('[data-trash-page]', async () => {
+      const ok = await askModal({
+        title: 'Mettre cette page à la corbeille ?',
+        text: `<p>« ${esc(p.title)} » ne sera plus accessible ni dans le menu. Rien n’est effacé : vous pourrez la restaurer.</p>`,
+        confirmLabel: 'Mettre à la corbeille',
+        danger: true,
+      });
+      if (!ok) return;
+      await api(`/pages/${id}/corbeille`, { method: 'POST' });
+      await reload('Page mise à la corbeille.');
+    });
+  });
+
+  root.querySelectorAll('[data-trashed]').forEach(card => {
+    const id = Number(card.dataset.trashed);
+    const p = trash.find(x => x.id === id);
+    card.querySelector('[data-restore-page]').addEventListener('click', run(async () => {
+      if (!(await safe())) return;
+      await api(`/pages/${id}/restaurer`, { method: 'POST' });
+      await reload('Page restaurée.');
+    }));
+    card.querySelector('[data-delete-page]').addEventListener('click', run(async () => {
+      const ok = await askModal({
+        title: 'Supprimer définitivement cette page ?',
+        text: `<p>« ${esc(p.title)} », sa bannière et ses modules seront effacés. Les photos, fichiers et billets ne sont pas touchés. <strong>Cette action est irréversible.</strong></p>`,
+        confirmLabel: 'Supprimer définitivement',
+        danger: true,
+        password: true,
+        onConfirm: password => api(`/pages/${id}`, { method: 'DELETE', body: { password } }),
+      });
+      if (ok) await reload('Page supprimée.');
+    }));
+  });
 };
 
 // ---------- Administration : fichiers du site ----------
@@ -3823,7 +4194,9 @@ TAB_LOADERS.files = async () => {
 async function pageAdmin() {
   if (!requireLogin()) return;
   const wanted = adminTabs();
-  if (wanted) openAdmin(wanted.menu, wanted.item);
+  if (!wanted) return;
+  openAdmin(wanted.menu, wanted.item);
+  if (wanted.menu !== 'messages') api('/contact/unread').then(r => showUnread(r.unread)).catch(() => {});
 }
 
 // ---------- Visionneuse plein écran ----------
@@ -4254,7 +4627,7 @@ document.addEventListener('click', e => {
 
 // ---------- Actions de gestion d'un concours : conversion et suppression ----------
 async function renderContestActions(contest, id) {
-  if (!can(ME, 'contest:manage')) return;
+  if (!isManager()) return;
   let html = '<div class="inline" style="margin-top:12px">';
   if (contest.status === 'clos') {
     html += '<button class="secondary" id="convert-contest">Transformer en galerie standard</button>';
@@ -4329,10 +4702,11 @@ const PAGES = {
   home: pageHome,
   login: pageLogin,
   register: pageRegister,
-  galleries: async () => { if (requireLogin()) await pageGalleries(); },
-  gallery: async () => { if (requireLogin()) await pageGallery(); },
+  // Galeries et Concours : le serveur applique la visibilité de la rubrique
+  galleries: pageGalleries,
+  gallery: pageGallery,
+  page: pageCustom,
   contests: async () => {
-    if (!requireLogin()) return;
     if (qs('id')) await pageContest();
     else await pageContests();
   },
@@ -4344,6 +4718,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   renderHeader();
   await loadMe();
   renderHeader();
+  refreshMenu();
   if (ME && ME.mustChangePassword && location.pathname !== '/pages/mot-de-passe.html') {
     location.href = '/pages/mot-de-passe.html';
     return;
@@ -4353,6 +4728,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   try {
     await run();
   } catch (err) {
+    if (sectionClosed(err)) return;
     console.error(err);
     const main = $('#main');
     if (main) main.insertAdjacentHTML('afterbegin', `<p class="muted">${esc(err.message)}</p>`);

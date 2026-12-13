@@ -95,6 +95,7 @@ nano .env
 | `DB_PASSWORD` | Mot de passe PostgreSQL |
 | `JWT_SECRET` | Clé de signature des connexions |
 | `STORAGE_HOST_DIR` | Dossier des photos sur l'hôte (`./storage` par défaut, ou `/mnt/nas/photo`) |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `MAIL_FROM` | Facultatif : serveur d'envoi des messages du formulaire de contact. Après modification : `docker compose up -d api`. Essai dans Administration → Messages |
 
 Vérifier que `.env` n'est pas suivi par git :
 

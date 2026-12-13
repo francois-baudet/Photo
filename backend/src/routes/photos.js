@@ -1,8 +1,9 @@
 // Fichiers photo : miniature, aperçu, RAW. Contrôle de visibilité via la galerie.
 const router = require('express').Router();
 const { query, withTransaction } = require('../db/pool');
-const { attachUser, requireAuth, hasPermission } = require('../middlewares/auth');
-const { canView, loadGallery } = require('./galleries');
+const { attachUser, requireAuth } = require('../middlewares/auth');
+const { canView, canEditPhoto, isAnonymousFor, isContributor, owns, contestOf, contestFrozen } = require('../services/access');
+const { loadGallery } = require('./galleries');
 const photos = require('../services/photos');
 
 const KINDS = { thumb: 'thumb_path', preview: 'preview_path', raw: 'raw_path' };
@@ -42,12 +43,8 @@ router.get('/:id/info', attachUser, async (req, res) => {
   if (!gallery || !(await canView(gallery, req.user))) return res.status(404).json({ error: 'introuvable' });
 
   const fields = await photos.visibleFields();
-  // Juré d'un concours : pas d'informations sur la photo (anonymat)
-  const { rows: jurorRows } = await query(
-    'SELECT 1 FROM contests c JOIN contest_jurors j ON j.contest_id = c.id WHERE c.gallery_id = $1 AND j.user_id = $2',
-    [photo.gallery_id, req.user.id]
-  );
-  if (jurorRows.length) return res.json({ title: null, metadata: {} });
+  // Juré d'un concours en cours : pas d'informations sur la photo (anonymat)
+  if (await isAnonymousFor(gallery, req.user)) return res.json({ title: null, metadata: {} });
   res.json({ title: photo.title, metadata: photos.displayMetadata(photo.data || {}, fields) });
 });
 
@@ -94,13 +91,9 @@ router.get('/:id/:kind', attachUser, async (req, res) => {
   const gallery = await loadGallery(photo.gallery_id);
   if (!gallery) return res.status(404).json({ error: 'introuvable' });
 
-  if (req.params.kind === 'raw') {
-    // Le RAW n'est téléchargeable que par le propriétaire de la galerie ou un gestionnaire
-    const allowed = gallery.owner_id === req.user.id || req.user.permissions.includes('user:manage');
-    if (!allowed) return res.status(403).json({ error: 'acces_refuse' });
-  } else if (!(await canView(gallery, req.user))) {
-    return res.status(404).json({ error: 'introuvable' });
-  }
+  if (!(await canView(gallery, req.user))) return res.status(404).json({ error: 'introuvable' });
+  // Fichier RAW : même règle que le téléchargement en ZIP
+  if (req.params.kind === 'raw' && !isContributor(req.user)) return res.status(403).json({ error: 'acces_refuse' });
 
   res.set('Cache-Control', req.params.kind === 'raw' ? 'private, no-store' : 'private, max-age=3600');
   res.sendFile(photos.absolutePath(photo.file), err => {
@@ -108,7 +101,7 @@ router.get('/:id/:kind', attachUser, async (req, res) => {
   });
 });
 
-// POST /api/photos/:id/rotate  { direction: "cw" | "ccw" }  (propriétaire ou gestionnaire)
+// POST /api/photos/:id/rotate  { direction: "cw" | "ccw" }  (auteur ou gestionnaire)
 router.post('/:id/rotate', requireAuth, async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id)) return res.status(404).json({ error: 'introuvable' });
@@ -119,7 +112,7 @@ router.post('/:id/rotate', requireAuth, async (req, res) => {
     'SELECT owner_id, preview_path, thumb_path FROM photos WHERE id = $1', [id]);
   const photo = rows[0];
   if (!photo) return res.status(404).json({ error: 'introuvable' });
-  if (photo.owner_id !== req.user.id && !hasPermission(req.user, 'user:manage')) {
+  if (!canEditPhoto(photo, req.user)) {
     return res.status(403).json({ error: 'acces_refuse' });
   }
   if (!photo.preview_path) return res.status(400).json({ error: 'pas_d_apercu' });
@@ -132,8 +125,7 @@ router.post('/:id/rotate', requireAuth, async (req, res) => {
   res.json({ ok: true, version: updated[0].version });
 });
 
-// DELETE /api/photos/:id : supprimer une photo (propriétaire ou gestionnaire des utilisateurs)
-// PATCH /api/photos/:id  { title }  : renommer une photo (propriétaire ou gestionnaire)
+// PATCH /api/photos/:id  { title }  : renommer une photo (auteur ou gestionnaire)
 // PATCH /api/photos/:id/favorite  { favorite }  : coup de cœur, réservé à l'auteur de la photo.
 // Une seule photo en coup de cœur par auteur et par galerie : en désigner une retire l'ancienne.
 router.patch('/:id/favorite', requireAuth, async (req, res) => {
@@ -144,7 +136,7 @@ router.patch('/:id/favorite', requireAuth, async (req, res) => {
   const { rows } = await query('SELECT gallery_id, owner_id FROM photos WHERE id = $1', [id]);
   const photo = rows[0];
   if (!photo) return res.status(404).json({ error: 'introuvable' });
-  if (photo.owner_id !== req.user.id) return res.status(403).json({ error: 'acces_refuse' });
+  if (!owns(photo, req.user)) return res.status(403).json({ error: 'acces_refuse' });
 
   await withTransaction(async client => {
     if (favorite) {
@@ -167,26 +159,30 @@ router.patch('/:id', requireAuth, async (req, res) => {
   }
   const { rows } = await query('SELECT owner_id FROM photos WHERE id = $1', [id]);
   if (!rows[0]) return res.status(404).json({ error: 'introuvable' });
-  if (rows[0].owner_id !== req.user.id && !hasPermission(req.user, 'user:manage')) {
+  if (!canEditPhoto(rows[0], req.user)) {
     return res.status(403).json({ error: 'acces_refuse' });
   }
   await query('UPDATE photos SET title = $1 WHERE id = $2', [title.trim(), id]);
   res.json({ ok: true });
 });
 
+// DELETE /api/photos/:id : supprimer une photo (auteur ou gestionnaire), sauf si son concours est terminé
 router.delete('/:id', requireAuth, async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id)) return res.status(404).json({ error: 'introuvable' });
 
   const { rows } = await query(
-    'SELECT owner_id, raw_path, preview_path, thumb_path, full_path FROM photos WHERE id = $1',
+    'SELECT gallery_id, owner_id, raw_path, preview_path, thumb_path, full_path FROM photos WHERE id = $1',
     [id]
   );
   const photo = rows[0];
   if (!photo) return res.status(404).json({ error: 'introuvable' });
-  if (photo.owner_id !== req.user.id && !hasPermission(req.user, 'user:manage')) {
+  if (!canEditPhoto(photo, req.user)) {
     return res.status(403).json({ error: 'acces_refuse' });
   }
+
+  const contest = await contestOf(await loadGallery(photo.gallery_id));
+  if (contest && contestFrozen(contest)) return res.status(400).json({ error: 'concours_clos' });
 
   // Les métadonnées et les notes partent avec la photo (suppression en cascade)
   await query('DELETE FROM photos WHERE id = $1', [id]);

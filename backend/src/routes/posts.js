@@ -1,7 +1,7 @@
-// Billets de la landing page : lecture publique des billets publiés, édition avec la permission post:manage.
+// Billets de la landing page : lecture publique des billets publiés, édition par les administrateurs et webmasters.
 const router = require('express').Router();
 const { query } = require('../db/pool');
-const { requireAuth, requirePermission } = require('../middlewares/auth');
+const { requireAuth, requireManager } = require('../middlewares/auth');
 
 const bad = (res, error) => res.status(400).json({ error });
 
@@ -17,7 +17,7 @@ router.get('/', async (req, res) => {
 });
 
 // GET /api/posts/manage : tous les billets, brouillons compris
-router.get('/manage', requireAuth, requirePermission('post:manage'), async (req, res) => {
+router.get('/manage', requireAuth, requireManager, async (req, res) => {
   const { rows } = await query(
     `SELECT p.id, p.title, p.body, p.published, p.published_at AS "publishedAt", u.display_name AS author
        FROM posts p JOIN users u ON u.id = p.author_id
@@ -27,7 +27,7 @@ router.get('/manage', requireAuth, requirePermission('post:manage'), async (req,
 });
 
 // POST /api/posts  { title, body, published }
-router.post('/', requireAuth, requirePermission('post:manage'), async (req, res) => {
+router.post('/', requireAuth, requireManager, async (req, res) => {
   const { title, body, published = false } = req.body || {};
   if (typeof title !== 'string' || !title.trim()) return bad(res, 'titre_manquant');
   if (typeof body !== 'string') return bad(res, 'contenu_manquant');
@@ -42,7 +42,7 @@ router.post('/', requireAuth, requirePermission('post:manage'), async (req, res)
 });
 
 // PATCH /api/posts/:id  { title?, body?, published? }
-router.patch('/:id', requireAuth, requirePermission('post:manage'), async (req, res) => {
+router.patch('/:id', requireAuth, requireManager, async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id)) return res.status(404).json({ error: 'introuvable' });
   const { title, body, published } = req.body || {};
@@ -67,7 +67,7 @@ router.patch('/:id', requireAuth, requirePermission('post:manage'), async (req, 
 });
 
 // DELETE /api/posts/:id
-router.delete('/:id', requireAuth, requirePermission('post:manage'), async (req, res) => {
+router.delete('/:id', requireAuth, requireManager, async (req, res) => {
   await query('DELETE FROM posts WHERE id = $1', [Number(req.params.id)]);
   res.json({ ok: true });
 });

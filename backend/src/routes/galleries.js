@@ -5,40 +5,18 @@ const archiver = require('archiver');
 const multer = require('multer');
 const router = require('express').Router();
 const { query } = require('../db/pool');
-const { attachUser, requireAuth, requirePermission, hasPermission } = require('../middlewares/auth');
+const { attachUser, openSection, requireAuth, requireManager } = require('../middlewares/auth');
+const {
+  VISIBILITIES, LISTED_GALLERY, isContributor, owns, canView, canUploadTo, canEditPhoto, isAnonymousFor,
+  contestOf, contestFrozen, canOpenSection,
+} = require('../services/access');
 const photos = require('../services/photos');
 
-const VISIBILITIES = ['public', 'membres', 'admin'];
-// « personne » : galerie masquée de tous (voir migration 015)
-const GALLERY_VISIBILITIES = [...VISIBILITIES, 'personne'];
 // Qui peut déposer des photos dans une galerie classique (voir migration 009)
-const UPLOAD_ACCESS = ['proprietaire', 'membres'];
+const UPLOAD_ACCESS = ['gestionnaires', 'membres'];
 const MAX_FILE_SIZE = 200 * 1024 * 1024; // 200 Mo par fichier RAW
 const MAX_FILES = 50;
 const MAX_DOWNLOAD = 200; // fichiers par archive
-
-// Vérifie qu'un rôle (par son nom) voit un niveau de visibilité
-async function roleSees(visibility, roleName) {
-  // Administrateurs et webmasters ont tous les droits sur le site
-  if (roleName === 'admin' || roleName === 'webmaster') return true;
-  const { rows } = await query(
-    `SELECT 1 FROM visibility_access va JOIN roles r ON r.id = va.role_id
-      WHERE va.visibility = $1 AND r.name = $2`,
-    [visibility, roleName]
-  );
-  return rows.length > 0;
-}
-
-// Le propriétaire voit toujours sa galerie ; les autres selon la visibilité de leur rôle
-async function canView(gallery, user) {
-  if (user.id !== null && gallery.owner_id === user.id) return true;
-  return roleSees(gallery.visibility, user.role);
-}
-
-// Écriture : propriétaire de la galerie, ou gestionnaire des utilisateurs
-function canEdit(gallery, user) {
-  return gallery.owner_id === user.id || hasPermission(user, 'user:manage');
-}
 
 async function loadGallery(id) {
   if (!Number.isInteger(id)) return null;
@@ -46,43 +24,24 @@ async function loadGallery(id) {
   return rows[0] || null;
 }
 
-// Dépôt : propriétaire ou gestionnaire ; pour une galerie classique ouverte aux membres, tout
-// utilisateur qui la voit et a le droit de dépôt ; pour une galerie de concours, les membres invités
-// tant que le concours n'est pas clos.
-async function canUploadTo(gallery, user) {
-  if (canEdit(gallery, user)) return true;
-  if (user.id === null) return false;
-  if (gallery.kind === 'classique') {
-    return gallery.upload_access === 'membres'
-      && hasPermission(user, 'photo:upload')
-      && await canView(gallery, user);
-  }
-  if (gallery.kind !== 'concours') return false;
-  const { rows } = await query(
-    `SELECT c.status,
-            EXISTS (SELECT 1 FROM contest_members m WHERE m.contest_id = c.id AND m.user_id = $2) AS member
-       FROM contests c WHERE c.gallery_id = $1`,
-    [gallery.id, user.id]
-  );
-  return Boolean(rows[0] && rows[0].member && !['clos', 'archive', 'pause'].includes(rows[0].status));
+// Réservé aux rôles qui déposent et téléchargent (membres, administrateurs, webmasters)
+function requireContributor(req, res, next) {
+  if (!isContributor(req.user)) return res.status(403).json({ error: 'acces_refuse' });
+  next();
 }
 
-// GET /api/galleries : galeries visibles pour le rôle courant (anonyme = visiteur)
-router.get('/', attachUser, async (req, res) => {
+// GET /api/galleries : galeries affichées pour la personne courante (anonyme = visiteur)
+router.get('/', openSection('galeries'), async (req, res) => {
   const { rows } = await query(
-    `SELECT g.id, g.title, g.visibility, g.kind, COALESCE(u.display_name, 'Club') AS author,
-            c.id AS "contestId",
+    `SELECT g.id, g.title, g.visibility, g.kind, (SELECT COALESCE(json_agg(a.name ORDER BY a.name), '[]') FROM (SELECT DISTINCT u.display_name AS name
+               FROM photos p JOIN users u ON u.id = p.owner_id WHERE p.gallery_id = g.id) a) AS authors,
             (SELECT COUNT(*)::int FROM photos p WHERE p.gallery_id = g.id) AS "photoCount",
             (SELECT COALESCE(array_agg(t.id ORDER BY t.created_at), '{}')
                FROM (SELECT p.id, p.created_at FROM photos p
                       WHERE p.gallery_id = g.id AND p.thumb_path IS NOT NULL
                       ORDER BY p.created_at LIMIT 4) t) AS "thumbIds"
        FROM galleries g
-       LEFT JOIN users u ON u.id = g.owner_id
-       LEFT JOIN contests c ON c.gallery_id = g.id
-       JOIN visibility_access va ON va.visibility = g.visibility
-       JOIN roles r ON r.id = va.role_id AND r.name = $1
-      WHERE g.kind = 'classique'
+      WHERE ${LISTED_GALLERY}
       ORDER BY g.sort_order, g.created_at DESC`,
     [req.user.role]
   );
@@ -90,16 +49,12 @@ router.get('/', attachUser, async (req, res) => {
 });
 
 // POST /api/galleries  { title, visibility, uploadAccess? }
-router.post('/', requireAuth, requirePermission('gallery:create'), async (req, res) => {
-  // club : galerie du club (sans propriétaire membre), réservée aux gestionnaires de galeries
-  const { title, visibility, uploadAccess = 'proprietaire', club = false } = req.body || {};
-  if (club && !hasPermission(req.user, 'gallery:manage')) {
-    return res.status(403).json({ error: 'acces_refuse' });
-  }
+router.post('/', requireAuth, requireManager, async (req, res) => {
+  const { title, visibility, uploadAccess = 'gestionnaires' } = req.body || {};
   if (typeof title !== 'string' || !title.trim() || title.trim().length > 120) {
     return res.status(400).json({ error: 'titre_invalide' });
   }
-  if (!GALLERY_VISIBILITIES.includes(visibility)) {
+  if (!VISIBILITIES.includes(visibility)) {
     return res.status(400).json({ error: 'visibilite_invalide' });
   }
   if (!UPLOAD_ACCESS.includes(uploadAccess)) {
@@ -107,10 +62,10 @@ router.post('/', requireAuth, requirePermission('gallery:create'), async (req, r
   }
   // Nouvelle galerie : en bas de l'ordre d'affichage
   const { rows } = await query(
-    `INSERT INTO galleries (title, owner_id, visibility, upload_access, sort_order)
-     VALUES ($1, $2, $3, $4, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM galleries))
+    `INSERT INTO galleries (title, visibility, upload_access, sort_order)
+     VALUES ($1, $2, $3, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM galleries))
      RETURNING id, title, visibility, upload_access AS "uploadAccess"`,
-    [title.trim(), club ? null : req.user.id, visibility, uploadAccess]
+    [title.trim(), visibility, uploadAccess]
   );
   res.status(201).json({ gallery: rows[0] });
 });
@@ -120,6 +75,9 @@ router.get('/:id', attachUser, async (req, res) => {
   const gallery = await loadGallery(Number(req.params.id));
   if (!gallery || !(await canView(gallery, req.user))) {
     return res.status(404).json({ error: 'introuvable' });
+  }
+  if (!(await canOpenSection(gallery.kind === 'concours' ? 'concours' : 'galeries', req.user))) {
+    return res.status(403).json({ error: 'rubrique_reservee' });
   }
 
   const fields = await photos.visibleFields();
@@ -133,13 +91,12 @@ router.get('/:id', attachUser, async (req, res) => {
       ORDER BY p.created_at`,
     [gallery.id]
   );
-  // Juré d'un concours : photos anonymes (pas de titre, d'auteur ni de métadonnées)
-  const juror = gallery.kind === 'concours' && req.user.id !== null
-    && (await query('SELECT 1 FROM contests c JOIN contest_jurors j ON j.contest_id = c.id WHERE c.gallery_id = $1 AND j.user_id = $2', [gallery.id, req.user.id])).rows.length > 0;
+  // Juré d'un concours en cours : photos anonymes (pas de titre, d'auteur ni de métadonnées)
+  const anonymous = await isAnonymousFor(gallery, req.user);
   const rankOf = new Map(rows.slice().sort((a, b) => a.id - b.id).map((r, i) => [r.id, i + 1]));
-  const editable = canEdit(gallery, req.user);
-  const uploadable = await canUploadTo(gallery, req.user);
-  const { rows: contest } = await query('SELECT id FROM contests WHERE gallery_id = $1', [gallery.id]);
+  const contest = await contestOf(gallery);
+  const frozen = Boolean(contest) && contestFrozen(contest);
+  const download = isContributor(req.user);
 
   res.json({
     gallery: {
@@ -148,80 +105,39 @@ router.get('/:id', attachUser, async (req, res) => {
       visibility: gallery.visibility,
       uploadAccess: gallery.upload_access,
       kind: gallery.kind,
-      contestId: contest[0] && gallery.kind === 'concours' ? contest[0].id : null,
-      canEdit: editable,
-      canUpload: uploadable && hasPermission(req.user, 'photo:upload'),
-      canDownload: req.user.id !== null && hasPermission(req.user, 'photo:download'),
+      contestId: contest ? contest.id : null,
+      canUpload: await canUploadTo(gallery, req.user),
+      canDownload: download,
     },
     photos: rows.map(p => ({
       id: p.id,
-      title: juror ? `Photo n°${rankOf.get(p.id)}` : p.title,
-      ownerName: juror ? null : (p.ownerName || null),
+      title: anonymous ? `Photo n°${rankOf.get(p.id)}` : p.title,
+      ownerName: anonymous ? null : (p.ownerName || null),
       favorite: p.favorite,
       // Coup de cœur : seulement pour l'auteur de la photo
-      canFavorite: req.user.id !== null && p.owner_id === req.user.id,
+      canFavorite: owns(p, req.user),
       rawExt: p.rawExt || '',
       thumbUrl: p.hasPreview ? `/api/photos/${p.id}/thumb?v=${p.version}` : null,
       previewUrl: p.hasPreview ? `/api/photos/${p.id}/preview?v=${p.version}` : null,
       // Pleine qualité : tous sauf les visiteurs
       fullUrl: p.hasPreview && req.user.role !== 'visiteur' ? `/api/photos/${p.id}/full?v=${p.version}` : null,
-      // Lien RAW : fichier joint, ou fichier principal s'il s'agit d'un RAW
-      rawUrl: editable && (p.hasAttachedRaw || photos.isRawFile(`photo${p.rawExt || ''}`)) ? `/api/photos/${p.id}/raw` : null,
-      canRotate: req.user.id !== null && (p.owner_id === req.user.id || hasPermission(req.user, 'user:manage')),
-      canRename: req.user.id !== null && (p.owner_id === req.user.id || hasPermission(req.user, 'user:manage')),
-      canDelete: req.user.id !== null && (p.owner_id === req.user.id || hasPermission(req.user, 'user:manage')),
-      metadata: juror ? {} : photos.displayMetadata(p.data || {}, fields),
+      // Lien RAW (fichier joint, ou fichier principal s'il s'agit d'un RAW) : auteur et gestionnaires
+      rawUrl: download && canEditPhoto(p, req.user) && (p.hasAttachedRaw || photos.isRawFile(`photo${p.rawExt || ''}`)) ? `/api/photos/${p.id}/raw` : null,
+      canRotate: canEditPhoto(p, req.user),
+      canRename: canEditPhoto(p, req.user),
+      // Concours terminé : ses photos et leurs notes ne bougent plus
+      canDelete: canEditPhoto(p, req.user) && !frozen,
+      metadata: anonymous ? {} : photos.displayMetadata(p.data || {}, fields),
     })),
   });
 });
 
-// PATCH /api/galleries/:id  { title?, visibility?, uploadAccess? }
-router.patch('/:id', requireAuth, async (req, res) => {
-  const gallery = await loadGallery(Number(req.params.id));
-  if (!gallery) return res.status(404).json({ error: 'introuvable' });
-  if (!canEdit(gallery, req.user)) return res.status(403).json({ error: 'acces_refuse' });
-
-  const { title, visibility, uploadAccess } = req.body || {};
-  if (title !== undefined && (typeof title !== 'string' || !title.trim() || title.trim().length > 120)) {
-    return res.status(400).json({ error: 'titre_invalide' });
-  }
-  if (visibility !== undefined && !GALLERY_VISIBILITIES.includes(visibility)) {
-    return res.status(400).json({ error: 'visibilite_invalide' });
-  }
-  if (uploadAccess !== undefined && !UPLOAD_ACCESS.includes(uploadAccess)) {
-    return res.status(400).json({ error: 'depot_invalide' });
-  }
-  await query(
-    `UPDATE galleries SET title = COALESCE($1, title), visibility = COALESCE($2, visibility),
-            upload_access = COALESCE($3, upload_access)
-      WHERE id = $4`,
-    [title ? title.trim() : null, visibility || null, uploadAccess || null, gallery.id]
-  );
-  res.json({ ok: true });
-});
-
-// DELETE /api/galleries/:id : supprimer une galerie et ses photos (propriétaire ou gestionnaire)
-// Une galerie de concours supprime aussi le concours et ses notes.
-router.delete('/:id', requireAuth, async (req, res) => {
-  const gallery = await loadGallery(Number(req.params.id));
-  if (!gallery) return res.status(404).json({ error: 'introuvable' });
-  if (!canEdit(gallery, req.user)) return res.status(403).json({ error: 'acces_refuse' });
-
-  const { rows: files } = await query(
-    'SELECT raw_path, preview_path, thumb_path, full_path FROM photos WHERE gallery_id = $1',
-    [gallery.id]
-  );
-  await query('DELETE FROM galleries WHERE id = $1', [gallery.id]);
-  await photos.deleteFiles(files.flatMap(f => [f.raw_path, f.preview_path, f.thumb_path, f.full_path]));
-  res.json({ ok: true });
-});
-
 // ---------- Téléchargement des fichiers RAW ----------
 // GET /api/galleries/:id/download?ids=1,2,3 : archive ZIP des fichiers sélectionnés.
-// Réservé aux utilisateurs ayant la permission photo:download (membres et administrateurs par défaut).
+// Réservé aux membres, administrateurs et webmasters. Pour un juré, les noms de fichiers restent anonymes.
 const safeName = s => String(s).replace(/[\\/:*?"<>|\x00-\x1f]/g, '').trim() || 'fichier';
 
-router.get('/:id/download', requireAuth, requirePermission('photo:download'), async (req, res) => {
+router.get('/:id/download', requireAuth, requireContributor, async (req, res) => {
   const gallery = await loadGallery(Number(req.params.id));
   if (!gallery || !(await canView(gallery, req.user))) return res.status(404).json({ error: 'introuvable' });
 
@@ -229,6 +145,7 @@ router.get('/:id/download', requireAuth, requirePermission('photo:download'), as
   if (!ids.length || ids.length > MAX_DOWNLOAD || !ids.every(Number.isInteger)) {
     return res.status(400).json({ error: 'selection_invalide' });
   }
+  const anonymous = await isAnonymousFor(gallery, req.user);
   const { rows } = await query(
     `SELECT p.id, p.title, COALESCE(p.attached_raw_path, p.raw_path) AS raw_path, u.display_name AS author FROM photos p
        LEFT JOIN users u ON u.id = p.owner_id
@@ -252,8 +169,8 @@ router.get('/:id/download', requireAuth, requirePermission('photo:download'), as
   const used = new Set();
   for (const p of rows) {
     const ext = path.extname(p.raw_path);
-    const title = p.title || `photo-${p.id}`;
-    const base = safeName(p.author ? `${title}_${p.author}` : title);
+    const title = (!anonymous && p.title) || `photo-${p.id}`;
+    const base = safeName(!anonymous && p.author ? `${title}_${p.author}` : title);
     let name = `${base}${ext}`;
     for (let n = 2; used.has(name.toLowerCase()); n++) name = `${base} (${n})${ext}`;
     used.add(name.toLowerCase());
@@ -275,7 +192,7 @@ const upload = multer({
 router.post(
   '/:id/photos',
   requireAuth,
-  requirePermission('photo:upload'),
+  requireContributor,
   async (req, res, next) => {
     const gallery = await loadGallery(Number(req.params.id));
     if (!gallery) return res.status(404).json({ error: 'introuvable' });
@@ -354,5 +271,4 @@ router.post(
 );
 
 module.exports = router;
-module.exports.canView = canView;
 module.exports.loadGallery = loadGallery;

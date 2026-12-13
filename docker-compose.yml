@@ -34,6 +34,12 @@ services:
       # true si le site public est servi en HTTPS (cookie de session « Secure »)
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
       INVITATION_DAYS: ${INVITATION_DAYS:-7}
+      # Envoi des messages du formulaire de contact (facultatif)
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      MAIL_FROM: ${MAIL_FROM:-}
     volumes:
       # Dossier des fichiers RAW, aperçus et miniatures sur l'hôte
       - ${STORAGE_HOST_DIR:-./storage}:/srv/storage

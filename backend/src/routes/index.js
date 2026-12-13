@@ -8,6 +8,8 @@ router.use('/photos', require('./photos'));
 router.use('/contests', require('./contests'));
 router.use('/posts', require('./posts'));
 router.use('/home', require('./home'));
+router.use('/pages', require('./pages'));
+router.use('/contact', require('./contact'));
 router.use('/admin', require('./admin'));
 router.use('/files', require('./files'));
 

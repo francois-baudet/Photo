@@ -12,7 +12,7 @@ const sharp = require('sharp');
 const bcrypt = require('bcryptjs');
 const config = require('../config');
 const { query } = require('../db/pool');
-const { requireAuth, requirePermission } = require('../middlewares/auth');
+const { requireAuth, requireManager } = require('../middlewares/auth');
 
 const DIR = path.join(path.resolve(config.storageDir), 'site');
 const THUMBS = path.join(DIR, 'thumbs');
@@ -104,7 +104,7 @@ router.get('/:id/:name', async (req, res) => {
 });
 
 // ---------- Gestion ----------
-router.use(requireAuth, requirePermission('file:manage'));
+router.use(requireAuth, requireManager);
 
 // GET /api/files : fichiers (ou corbeille avec ?corbeille=1), dossiers et totaux
 router.get('/', async (req, res) => {

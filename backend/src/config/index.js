@@ -18,4 +18,12 @@ module.exports = {
   cookieSecure: process.env.COOKIE_SECURE === 'true',
   // Durée de validité d'une invitation, en jours
   invitationDays: Number(process.env.INVITATION_DAYS || 7),
+  // Serveur d'envoi des e-mails (facultatif) : voir services/mailer.js
+  smtp: {
+    host: process.env.SMTP_HOST || '',
+    port: Number(process.env.SMTP_PORT || 587),
+    user: process.env.SMTP_USER || '',
+    password: process.env.SMTP_PASSWORD || '',
+    from: process.env.MAIL_FROM || '',
+  },
 };

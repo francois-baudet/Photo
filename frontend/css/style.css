@@ -979,6 +979,7 @@ table.order-dirty .drag-handle { color: #d32f2f; }
 .hm-admin[open] > summary::before { transform: rotate(90deg); }
 .hm-admin-type { font-weight: 600; }
 .hm-admin-pos { margin-left: auto; }
+.hm-admin-pos + .hm-admin-pos { margin-left: 0; }
 .hm-admin-body { padding: 4px 20px 16px; border-top: 1px solid var(--border); }
 .hm-admin-tools { justify-content: flex-end; margin-bottom: 12px; }
 .hm-admin-tools button { padding: 6px 14px; font-size: 0.82rem; }
@@ -1389,7 +1390,48 @@ table.order-dirty .drag-handle { color: #d32f2f; }
   .hm-posts { grid-template-columns: 1fr; }
 }
 
+/* Deux dispositions : membres et visiteurs */
+.hg-editor[hidden] { display: none; }
+.visitor-view {
+  position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 90; margin: 0;
+  padding: 10px 20px; border-radius: var(--pill); border: 1px solid var(--border);
+  background: var(--surface); color: var(--text); box-shadow: var(--shadow-lift); font-size: 0.9rem;
+}
+
+/* Pages du site */
+.page-card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 14px; }
+.page-card-head strong { font: 600 1.35rem/1.1 var(--font-display); }
+.page-card-order { display: inline-flex; gap: 4px; }
+.page-card-order button { width: 34px; height: 34px; padding: 0; }
+.page-card.is-trash { opacity: 0.75; }
+.page-edit { margin-top: 32px; }
+
 /* Mouvement réduit si le système le demande */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }
+
+/* Pied de page : liens */
+footer.site nav { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 20px; margin-top: 8px; }
+footer.site nav a { color: inherit; text-underline-offset: 3px; padding: 4px 0; }
+footer.site nav a:hover { color: var(--accent); }
+
+/* Pages de textes et de formulaires : les rangées suivent la hauteur du contenu */
+.home-grid.is-flow { grid-auto-rows: minmax(var(--row-h, 80px), auto); }
+.home-grid.is-flow .hm { overflow: visible; }
+
+/* Formulaire de contact */
+.contact-form { text-align: left; }
+.contact-form-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 0 16px; }
+.contact-form textarea { resize: vertical; }
+.contact-form-note { font-size: 0.85rem; }
+.contact-form-trap { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
+.contact-form-done { font-size: 1.1rem; padding: 24px 0; outline: none; }
+.form-error { color: var(--accent); }
+
+/* Administration : messages reçus */
+.message-card { margin-bottom: 12px; }
+.message-card summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; cursor: pointer; }
+.message-card summary small { margin-left: auto; }
+.message-card:not(.is-unread) summary strong { font-weight: 500; }
+.message-body { white-space: pre-wrap; overflow-wrap: anywhere; }

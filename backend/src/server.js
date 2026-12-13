@@ -5,6 +5,8 @@ const { ensureStorage } = require('./services/photos');
 
 const app = express();
 app.disable('x-powered-by');
+// req.ip : adresse du visiteur transmise par les proxys du réseau local
+app.set('trust proxy', ['loopback', 'linklocal', 'uniquelocal']);
 app.use(express.json({ limit: '100kb' }));
 
 app.get('/health', (req, res) => res.json({ status: 'ok' }));

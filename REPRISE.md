@@ -35,14 +35,20 @@ Branches :
 
 ## 3. Fonctionnalités en place
 
-- Authentification par invitation, rôles et permissions configurables (table `permissions`). Le code ne teste jamais un nom de rôle.
-- Galeries : visibilité par rôle, réglage « qui peut déposer » (propriétaire seul ou tous les membres autorisés), dépôt RAW et JPEG avec métadonnées.
-- Téléchargement en ZIP des fichiers RAW sélectionnés (permission `photo:download`, membres et admins par défaut).
+- Rôles fixes : webmaster, admin, membre, juge, visiteur. Toute la gestion revient à admin et webmaster. Toutes les règles d'accès sont dans `backend/src/services/access.js` (tables `permissions`, `role_permissions` et `visibility_access` conservées mais plus lues). Noter un concours dépend de la désignation comme juré, pas du rôle.
+- Visibilités (galeries et pages) : `public` (tout le monde), `prive` (membres et gestionnaires), `masque` (nulle part sur le site, gestionnaires seulement).
+- Galeries : sans propriétaire (`galleries.owner_id` n'est plus lu), ce sont les photos qui ont un auteur ; réglage « qui peut déposer » (tous les membres ou administrateurs seulement), dépôt RAW et JPEG avec métadonnées.
+- Téléchargement en ZIP des fichiers RAW sélectionnés (membres, administrateurs, webmasters).
 - Visionneuse : image en pleine qualité pour tous sauf les visiteurs. JPEG d'origine, ou JPEG complet extrait des RAW à la première demande (`storage/full/`).
 - Rotation des photos (appliquée à l'aperçu et à la pleine qualité).
 - Concours : jurés et membres invités, notes de 0 à 20, filtre et tri par ma note, classements. Moyennes et classements masqués tant que les notes ne sont pas visibles (règle « à la fin » appliquée à tous, admin compris).
 - Page d'accueil modulaire : grille configurable, modules positionnés en cases. Types : calendrier, carrousel de photos, billet, liste de billets, texte libre, liens utiles, résultats du dernier concours clos. Bannière paramétrable (titre, sous-titre, logo).
-- Administration (onglets) : utilisateurs, invitations, rôles et droits, visibilité, billets, accueil, réglages.
+- Accueil, Galeries et Concours sont des lignes « système » de la table `pages` (colonne `system`) : visibilité de toute la rubrique, menu et ordre. Le contenu de l'accueil reste dans `settings` et les modules sans page.
+- Deux dispositions par page de modules, selon le profil : membres et gestionnaires (`enabled, x, y, w, h`), visiteurs et juges (`venabled, vx, vy, vw, vh`). Chacune a ses modules affichés et leurs places ; contenu des modules, bannière et grille sont communs. Aperçu : `?vue=visiteur`.
+- Contact : module `formulaire`, `POST /api/contact`, messages en base (`contact_messages`, Administration → Messages) puis copie par e-mail aux adresses réglées dans l'administration (`settings.contact`). Serveur d'envoi dans `.env` (`SMTP_*`, `MAIL_FROM`). Limite : 5 messages par heure et par adresse IP, aucune IP enregistrée.
+- Page « Mentions légales » : créée masquée, à publier une fois les [à compléter] remplis. `pages.in_footer` : lien dans le pied de page.
+- Pages du site : adresse `/p/<slug>`, table `pages`, composées avec les modules de l'accueil (`home_modules.page_id`, vide = accueil). Les routes `/api/home/*` acceptent `?page=<id>`. `/p/` est déclaré dans `deploy/nginx/default.conf` : recréer le conteneur `web` après un changement de ce fichier.
+- Administration (menus) : pages (pages, billets, évènements), galeries (galeries, concours), fichiers, membres.
 
 ## 4. Déploiement
 
